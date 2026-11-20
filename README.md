@@ -83,7 +83,7 @@ Versión base del Bloque II (etiqueta `v1.0-bloque2`):
 
 La aplicación es **insegura a propósito**, como punto de partida del Bloque III: guarda la sesión, los datos, los códigos y las fotos sin cifrar, registra información sensible en logcat y se comunica por HTTP sin cifrar. El inventario siguiente recoge qué queda expuesto, y el [documento de alcance](docs/documento_alcance.md) añade la superficie expuesta y el modelo de amenazas.
 
-## Inventario de datos sensibles
+## Inventario de datos sensibles.
 
 | Dato | Dónde se guarda hoy | Quién puede leerlo hoy | Cómo se protegerá |
 |---|---|---|---|
