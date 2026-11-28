@@ -28,6 +28,8 @@ fun PantallaDetalle(
     onCargar: (Int) -> Unit,
     onVolver: () -> Unit
 ) {
+    // P3.3 paso 5a: detalle de un movimiento de compra, fuera de recientes y capturas.
+    VentanaSegura()
     // Basta con que la pantalla se abra para que se pida el movimiento
     LaunchedEffect(id) { onCargar(id) }
 

@@ -1,19 +1,53 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    PASO 3 - Reglas de extraccion de datos
+
+    Destino:  app/src/main/res/xml/data_extraction_rules.xml
+
+    Ese fichero YA EXISTE en vuestro proyecto: lo genera Android Studio y el
+    manifiesto ya lo declara en android:dataExtractionRules. Lo que se hace
+    es sustituir su contenido por esto, sin tocar el manifiesto.
+
+    Si en vuestro proyecto se llama de otra forma, usad vuestro nombre: lo
+    que manda es lo que diga el atributo del manifiesto.
+
+    Se usa desde Android 12 (API 31). Declara que NI la copia en la nube NI
+    la transferencia directa a un terminal nuevo se lleven las preferencias
+    ni la base de datos: es donde viven el token de sesion y la copia local
+    de los elementos, que es lo que cifrasteis en P3.1.
+
+    OJO: NO es una cintura encima de los tirantes. Es tentador pensar que con
+    android:allowBackup="false" esto ya no llega a usarse, y es falso. La
+    documentacion de Android dice que en terminales de algunos fabricantes
+    con Android 12 o posterior, allowBackup="false" desactiva la copia en la
+    nube pero NO desactiva la transferencia directa a un terminal nuevo. Y
+    dice tambien que si falta la seccion de un modo -por ejemplo
+    <device-transfer>- ese modo queda habilitado para TODO el contenido salvo
+    los directorios no-backup y cache.
+
+    Juntad las dos frases: en esos terminales, lo unico que impide que las
+    preferencias y la base de datos acaben en el telefono nuevo es la seccion
+    <device-transfer> de aqui abajo. La bandera no lo hace.
+
+    Son dos canales y se cierran con dos cosas distintas. En el documento de
+    diseno no escribais "las copias estan desactivadas": escribid que la
+    copia en la nube la cierra la bandera y la transferencia entre terminales
+    la cierran estas reglas.
 -->
 <data-extraction-rules>
+
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="database"   path="." />
+        <!-- Fidelia: fotos de los tiques (AlmacenTiques, files/tiques/) -->
+        <exclude domain="file"       path="tiques/" />
     </cloud-backup>
-    <!--
+
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="database"   path="." />
+        <!-- Fidelia: fotos de los tiques (AlmacenTiques, files/tiques/) -->
+        <exclude domain="file"       path="tiques/" />
     </device-transfer>
-    -->
+
 </data-extraction-rules>

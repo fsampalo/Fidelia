@@ -1,7 +1,6 @@
 package es.uma.seguridad.puntoseguro.datos
 
 import android.graphics.Bitmap
-import android.util.Log
 import es.uma.seguridad.puntoseguro.modelo.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -40,23 +39,10 @@ class Repositorio(
             try {
                 val respuesta = api.login(PeticionLogin(usuario, clave))
 
-                /* ----------------------------------------------------------
-                   EL REGISTRO DELIBERADO
-
-                   Esta línea es el ejemplo de la sesión 2.4.3 puesto en una
-                   aplicación de verdad. RespuestaLogin es una clase de datos,
-                   así que su toString() lo genera el compilador e incluye
-                   TODOS los campos... incluido el token.
-
-                   Nadie ha escrito «imprime el token»: han escrito «imprime
-                   el objeto». El resultado es el mismo.
-
-                   En la sección 5.1 lo verás en logcat. Después prueba a
-                   comentar esta línea, vuelve a ejecutar y comprueba que el
-                   token desaparece: así demuestras la causa en lugar de
-                   suponerla.
-                   ---------------------------------------------------------- */
-                Log.d("Repositorio", "Login correcto: $respuesta")
+                // P3.1 paso 2a: antes se registraba el objeto entero, y su
+                // toString() generado incluía el token. Ahora sólo el hecho,
+                // y sólo en depuración (Registro, P3.3 paso 5b).
+                Registro.d("Repositorio", "Login correcto")
 
                 sesion.guardarSesion(respuesta.token, respuesta.usuario)
                 EstadoUi.Exito(respuesta)
@@ -77,6 +63,10 @@ class Repositorio(
                 // No ha habido respuesta: red caída, backend apagado, dirección mal puesta
                 EstadoUi.Error(MotivoError.SinConexion)
             } catch (e: Exception) {
+                // P3.1 paso 4a: no se silencia. En depuración se ve el tipo y
+                // la causa; en publicación Registro.w no escribe nada.
+                Registro.w("Repositorio", "Fallo: ${e.javaClass.simpleName}: ${e.message}" +
+                    " / causa: ${e.cause?.javaClass?.simpleName}: ${e.cause?.message}")
                 /*
                  * Cualquier otra cosa. Fíjate en lo que NO se hace: no se
                  * devuelve e.message a la interfaz. Esos mensajes llevan rutas,
@@ -205,12 +195,12 @@ class Repositorio(
         val propietario = sesion.obtenerUsuario() ?: ""
         try {
             val canjes = api.canjes("Bearer $token").canjes
-            canjeDao.guardar(canjes.map { it.aEntidad(propietario) })
+            canjeDao.reemplazarDe(propietario, canjes.map { it.aEntidad(propietario) })
             EstadoUi.Exito(canjes)
         } catch (e: Exception) {
-            val copiaLocal = canjeDao.obtenerDe(propietario)
+            val copiaLocal = leerCopiaLocalDeCanjes(propietario)
             if (copiaLocal.isEmpty()) EstadoUi.Error(MotivoError.SinConexion)
-            else EstadoUi.Exito(copiaLocal.map { Canje(it.codigo, it.descripcion, it.puntos, it.fecha) })
+            else EstadoUi.Exito(copiaLocal)
         }
     }
 
@@ -233,8 +223,34 @@ class Repositorio(
         }
     }
 
+    /*
+     * P3.1 (grupo): el código canjeable se guarda CIFRADO con la clave
+     * Cripto.ALIAS_CANJES. El resto de campos (descripción, puntos, fecha) no
+     * permiten gastar nada y quedan en claro: riesgo asumido en el apartado 5.
+     */
     private fun Canje.aEntidad(propietario: String) =
-        CanjeEntidad(codigo, descripcion, puntos, fecha, propietario)
+        CanjeEntidad(
+            codigoCifrado = Cripto.cifrarCanje(codigo),
+            descripcion = descripcion,
+            puntos = puntos,
+            fecha = fecha,
+            propietario = propietario
+        )
+
+    /**
+     * Lee la copia local. Si un código no se puede descifrar (clave perdida o
+     * fila manipulada: AEADBadTagException) se descarta la copia entera, que
+     * sólo es una caché de lo que tiene el servidor.
+     */
+    private suspend fun leerCopiaLocalDeCanjes(propietario: String): List<Canje> = try {
+        canjeDao.obtenerDe(propietario).map {
+            Canje(Cripto.descifrarCanje(it.codigoCifrado), it.descripcion, it.puntos, it.fecha)
+        }
+    } catch (e: Exception) {
+        Registro.w("Repositorio", "Copia local de canjes irrecuperable: ${e.javaClass.simpleName}")
+        canjeDao.borrarDe(propietario)
+        emptyList()
+    }
 
     /** Guarda la foto de un tique en el dispositivo y devuelve el resumen actualizado. */
     suspend fun guardarTique(foto: Bitmap): ResumenTiques = withContext(Dispatchers.IO) {

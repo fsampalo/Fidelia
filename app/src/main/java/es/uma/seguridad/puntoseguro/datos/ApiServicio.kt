@@ -1,6 +1,7 @@
 package es.uma.seguridad.puntoseguro.datos
 
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
+import es.uma.seguridad.puntoseguro.BuildConfig
 import es.uma.seguridad.puntoseguro.modelo.*
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -13,9 +14,9 @@ import retrofit2.http.*
    EL ACCESO AL BACKEND
    Teoría: sesión 2.5.5 (red) y 2.4.5 (corrutinas).
 
-   AVISO: el backend sirve por HTTP SIN CIFRAR. Es deliberado: en la práctica
-   P3.2 interceptarás este tráfico con un proxy y después aplicarás TLS y
-   anclaje de certificados para ver la diferencia con tus propios ojos.
+   P3.2: el backend se sirve por HTTPS. La política de red (tráfico en claro
+   prohibido, anclas de confianza y anclaje) está en
+   res/xml/network_security_config.xml, no en el código.
    ========================================================================== */
 
 /**
@@ -70,52 +71,53 @@ interface ApiServicio {
 object ClienteRed {
 
     /**
-     * Dirección del backend.
+     * Dirección del backend (P3.2, versión consolidada del grupo).
      *
-     *   Emulador de Android            http://10.0.2.2:8080/
-     *   Dispositivo físico en tu red   http://<IP_de_tu_ordenador>:8080/
+     * HTTPS en el 8443. Se usa 10.0.2.2, el alias fijo con el que el emulador
+     * llega a su ordenador anfitrión, y no la IP de la red local de un
+     * miembro concreto: así el artefacto funciona igual en el ordenador de
+     * cualquier miembro del grupo y en el del grupo auditor, sin recompilar.
+     * El certificado del backend incluye 10.0.2.2 entre sus nombres
+     * alternativos y la configuración de red ancla ese mismo dominio.
      *
-     * El emulador tiene su propia interfaz de red: dentro de él, localhost es
-     * el propio emulador y no tu ordenador. De ahí el 10.0.2.2.
+     * Si se intercepta con un proxy en el ordenador (P3.2 paso 1), 10.0.2.2
+     * no sirve en el tramo proxy-backend: habría que cambiar esta constante Y
+     * el <domain> de res/xml/network_security_config.xml por la IP local, y
+     * regenerar el certificado con EXTRA=<IP>. Son tres sitios.
      *
-     * PARA EL CUADERNO: esta dirección queda escrita en el artefacto y se
-     * recupera decompilándolo, tal como comprobaste en la práctica P2.1.
-     * ¿Es eso un problema? ¿Y si en lugar de una dirección fuera una clave?
+     * Esta dirección queda escrita en el artefacto (se recupera con jadx).
+     * Es una dirección, no un secreto: se asume.
      */
-    const val BASE_URL = "http://10.0.2.2:8080/"
+    const val BASE_URL = "https://10.0.2.2:8443/"
 
     fun crear(): ApiServicio {
 
-        /*
-         * El interceptor de registro imprime en logcat cada petición y cada
-         * respuesta. Con nivel BODY imprime también el cuerpo, así que en la
-         * petición de acceso saldrán el usuario y la contraseña en claro.
-         *
-         * Es comodísimo mientras se desarrolla y es un desastre si llega a la
-         * versión publicada.
-         *
-         * PARA EL CUADERNO: ¿qué ocurriría si este interceptor se publicase?
-         * ¿Quién podría leer esos registros, y con qué privilegios? Se retoma
-         * en la sesión 3.6.
-         */
-        val registro = HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.BODY
-        }
+        val constructor = OkHttpClient.Builder()
 
         /*
-         * El cliente HTTP se construye UNA VEZ y lo hereda toda la aplicación.
-         * Es la idea de la sesión 2.5.4: cuando en P3.2 se añada el anclaje de
-         * certificados se tocará sólo aquí, y ninguna pantalla se entera.
+         * P3.1 paso 2c: el interceptor pasó de BODY a BASIC (ni cuerpos ni
+         * cabeceras: ni contraseña, ni token, ni códigos).
+         * P3.3 paso 5b: y además sólo existe en la variante de depuración.
+         * En la de publicación ni se construye, así que no depende de que
+         * nadie se acuerde de bajarlo antes de publicar.
+         *
+         * El anclaje de certificados NO está aquí: es declarativo, en
+         * res/xml/network_security_config.xml, y por eso no hay ningún
+         * CertificatePinner en este fichero (ni vivo ni comentado).
          */
-        val cliente = OkHttpClient.Builder()
-            .addInterceptor(registro)
-            .build()
+        if (BuildConfig.DEBUG) {
+            constructor.addInterceptor(
+                HttpLoggingInterceptor().apply {
+                    level = HttpLoggingInterceptor.Level.BASIC
+                }
+            )
+        }
+
+        val cliente = constructor.build()
 
         /*
          * ignoreUnknownKeys = true evita que la aplicación se caiga si el
-         * servidor añade un campo que nosotros no conocemos. Es tolerancia
-         * razonable, y no debe confundirse con validar la respuesta, que es
-         * otra cosa y se trata en la sesión 2.5.5.
+         * servidor añade un campo que nosotros no conocemos.
          */
         val json = Json { ignoreUnknownKeys = true }
 

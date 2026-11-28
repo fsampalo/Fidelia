@@ -1,0 +1,13 @@
+# Plantilla de la firma de publicacion (P3.3, 6.1).
+#
+# Copiad este fichero como claves.properties en la RAIZ del proyecto (al lado
+# de settings.gradle.kts) y poned la contrasena del almacen del grupo.
+# claves.properties esta en .gitignore: NO se sube nunca.
+#
+# Con PKCS12 (formato por omision desde el JDK 9) las dos contrasenas tienen
+# que ser LA MISMA.
+
+almacen=claves-grupo.jks
+clave_almacen=CAMBIAD_ESTO
+alias=grupo
+clave_alias=CAMBIAD_ESTO

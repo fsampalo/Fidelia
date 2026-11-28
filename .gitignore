@@ -19,3 +19,33 @@ local.properties
 /.idea/
 __pycache__/
 *.pyc
+
+# --- Bloque III (P3.3 paso 1 y 6.1): firma de publicación ---------------
+# El almacén de claves del grupo y su contraseña NUNCA van al repositorio.
+claves.properties
+claves-practica.jks
+claves-grupo.jks
+
+# Variables locales de la práctica: llevan rutas de cada ordenador
+variables.ps1
+variables.sh
+
+# Artefactos y volcados de las prácticas
+*.apk
+manifiesto.txt
+dependencias.txt
+antes/
+despues/
+recientes_*.png
+*.db
+*.db-shm
+*.db-wal
+
+# --- Backend (P3.2): claves privadas de laboratorio ---------------------
+# Las claves privadas no se versionan. clave.pem viaja en el paquete de
+# entrega (carpeta backend) para que el grupo auditor pueda arrancar el
+# backend; ca-clave.pem no sale nunca del custodio (ver documento de diseño).
+backend/ca-clave.pem
+backend/ca.srl
+backend/clave.pem
+backend/clave_reserva.pem

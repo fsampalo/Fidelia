@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ==========================================================================
+     POLÍTICA DE RED DE FIDELIA · VARIANTE DE DEPURACIÓN (src/debug)
+
+     Sustituye a app/src/main/res/xml/network_security_config.xml sólo en la
+     variante debug. Es igual que la de publicación más el bloque
+     debug-overrides. SI SE ROTAN LOS PINES, CAMBIARLOS EN LOS DOS FICHEROS.
+
+     Tres bloques, cada uno con un alcance distinto:
+
+     1. base-config      Todo el tráfico del proceso, incluido el de las
+                         bibliotecas de terceros: prohibido el texto en claro
+                         y sólo autoridades del sistema.
+
+     2. domain-config    Sólo el backend (10.0.2.2, alias del anfitrión desde
+                         el emulador). Hereda las anclas del sistema y ancla
+                         la clave pública de las dos hojas emitidas.
+
+     3. debug-overrides  Sólo en la variante de depuración (debuggable=true).
+                         Añade la autoridad del laboratorio y el almacén del
+                         USUARIO (mitmproxy). En la variante de publicación
+                         este bloque se ignora.
+
+     Las DOS excepciones de laboratorio (autoridad del laboratorio y almacén
+     del usuario) están en debug-overrides, como pide P3.2 6.1: el artefacto
+     de publicación sólo confía en las autoridades del SISTEMA. Para usarlo
+     contra el backend de prácticas hay que instalar ca.pem como autoridad del
+     sistema en el emulador (docs/puesta_en_marcha.md, apartado 2). El anclaje
+     se sigue aplicando igual: la cadena valida contra esa autoridad y la
+     clave de la hoja tiene que coincidir con uno de los dos pines.
+     ========================================================================== -->
+<network-security-config>
+
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">10.0.2.2</domain>
+
+        <!-- Sin trust-anchors propias: hereda las del sistema (base-config). -->
+
+        <!-- Resumen SHA-256 de la CLAVE PÚBLICA (SubjectPublicKeyInfo) de cada
+             hoja, en base64. Los imprime backend/generar_certificado.sh.
+             Si se regeneran los certificados, las claves cambian y hay que
+             actualizar estos dos valores: ver el procedimiento de rotación
+             en docs/documento_diseno_seguridad.md, apartado 3.
+
+             Caducidad: pasada la fecha el anclaje deja de aplicarse y se vuelve
+             a la validación normal contra la autoridad: no deja de funcionar,
+             es una válvula de seguridad. -->
+        <pin-set expiration="2026-12-31">
+            <!-- Hoja en uso: backend/cert.pem -->
+            <pin digest="SHA-256">PfnpMvdbqtD8difI6XH1ICJ6LwLf6SBuNe2GVFLrIlg=</pin>
+            <!-- Hoja de recambio: backend/cert_reserva.pem, misma autoridad -->
+            <pin digest="SHA-256">OqIxvlgUKJBC9IjQJzi5LPbG7fQ+VmiBqoolkyi8lG0=</pin>
+        </pin-set>
+    </domain-config>
+
+    <!-- Sólo depuración. Las anclas de aquí se AÑADEN a las demás y además
+         desactivan el anclaje para las cadenas que terminen en ellas: es lo
+         que permite ver el tráfico con mitmproxy en la variante de depuración.
+         Por eso la comprobación de que la intercepción falla se hace sobre la
+         variante de publicación. -->
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="@raw/cert_laboratorio" />
+            <certificates src="user" />
+        </trust-anchors>
+    </debug-overrides>
+
+</network-security-config>

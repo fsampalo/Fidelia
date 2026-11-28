@@ -1,0 +1,97 @@
+# =============================================================================
+#  PASO 6 - Reglas de conservacion para R8
+#
+#  Destino:  app/src/main/keepRules/reglas.keep
+#
+#  Esa carpeta no existe todavia: la crea la orden del paso 6. Cualquier
+#  fichero con extension .keep que haya dentro lo recoge R8 solo, sin tener
+#  que declararlo en app/build.gradle.kts.
+#
+#  SI VUESTRA AGP ES ANTERIOR A LA 9.3 el sitio es otro: el fichero va en
+#  app/proguard-rules.pro y hay que declararlo con proguardFiles, junto a
+#  getDefaultProguardFile("proguard-android-optimize.txt"). El contenido es
+#  el mismo, la sintaxis no cambia.
+#
+#  Son cuatro reglas y cada una lleva escrito POR QUE esta. Esa es la parte
+#  que se evalua: una regla sin justificacion es una puerta abierta de la
+#  que nadie se acuerda.
+#
+#  Cada regla que se anade devuelve informacion al artefacto. Si al activar
+#  la reduccion la aplicacion se cierra, la tentacion es conservar paquetes
+#  enteros con -keep class com.** { *; }. Eso deja el artefacto practicamente
+#  como estaba y no se admite en la entrega.
+# =============================================================================
+
+
+# -----------------------------------------------------------------------------
+# 1. Retrofit construye la implementacion de ApiServicio por reflexion en
+#    tiempo de ejecucion, leyendo las firmas genericas de los metodos
+#    suspend. Si se borran los atributos de firma, no sabe que tipo tiene
+#    que deserializar y falla con un error de tipo generico.
+# -----------------------------------------------------------------------------
+-keepattributes Signature, InnerClasses, EnclosingMethod
+-keepattributes RuntimeVisibleAnnotations, AnnotationDefault
+
+-keep,allowobfuscation,allowshrinking interface retrofit2.Call
+-keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
+
+
+# -----------------------------------------------------------------------------
+# 2. Vuestro modelo de datos se serializa POR NOMBRE: kotlinx.serialization
+#    escribe y lee {"usuario": "...", "clave": "..."} usando el nombre de
+#    cada propiedad. Si R8 los renombra, el JSON que manda la aplicacion deja
+#    de coincidir con el que espera el backend.
+#
+#    OJO, y esto va al cuaderno: esta regla conserva los nombres de vuestras
+#    clases y campos del modelo TAL CUAL. En el artefacto reducido se van a
+#    poder leer. Es el precio de serializar por nombre, y es un ejemplo
+#    exacto de lo que la sesion 3.6 dice que la ofuscacion no hace.
+# -----------------------------------------------------------------------------
+-keep,includedescriptorclasses class es.uma.seguridad.puntoseguro.modelo.** { *; }
+-keepclassmembers class es.uma.seguridad.puntoseguro.modelo.** {
+    *** Companion;
+}
+
+
+# -----------------------------------------------------------------------------
+# 3. Room genera en tiempo de compilacion una clase que implementa vuestra
+#    base de datos y la busca despues por su nombre, anadiendo el sufijo
+#    _Impl. Si se renombra la clase original, no la encuentra.
+# -----------------------------------------------------------------------------
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+
+
+# -----------------------------------------------------------------------------
+# 4. UNA REGLA QUE NO HAY QUE PONER, a proposito, para que se vea el error.
+#
+#    Es tentador anadir esto para la clase del paso 8:
+#
+#        -keep class es.uma.seguridad.puntoseguro.Resiliencia { *; }
+#
+#    No hace falta: esa clase no se usa por reflexion, se llama desde
+#    MainActivity como cualquier otra, y R8 la renombra sin romper nada.
+#
+#    Y si se pone, el artefacto publicado lleva escrito en claro el nombre
+#    "Resiliencia", con el nombre de cada uno de sus metodos. Quien busque
+#    la comprobacion para quitarla, la encuentra escribiendo su nombre.
+#
+#    Es el ejemplo exacto de lo que dice la sesion 3.6: una regla de
+#    conservacion anadida "por si acaso" es informacion que se regala.
+#    Dejadla comentada y comprobad en el paso 8 que la aplicacion funciona
+#    igual sin ella.
+# -----------------------------------------------------------------------------
+
+
+# =============================================================================
+#  Lo que NO se pone aqui, y por que
+# =============================================================================
+#
+#  -dontobfuscate          desactivaria media practica
+#  -dontoptimize           lo mismo
+#  -keep class ** { *; }   conservarlo todo es no reducir nada
+#
+#  Tampoco hace falta anadir reglas para OkHttp, Retrofit, kotlinx y
+#  AndroidX: esas bibliotecas traen las suyas dentro del propio .jar, en
+#  META-INF/proguard/, y R8 las aplica sola. El paso 6 os hace mirar
+#  cuantas son en total, en el fichero configuration.txt. Es un numero que
+#  sorprende.

@@ -34,6 +34,9 @@ fun PantallaCanjes(
     onOlvidarResultado: () -> Unit,
     onVolver: () -> Unit
 ) {
+    // P3.3 paso 5a: los códigos canjeables equivalen a dinero. Esta pantalla
+    // no deja miniatura en recientes ni admite capturas mientras está visible.
+    VentanaSegura()
     LaunchedEffect(Unit) { onCargar() }
 
     val puntos = (saldo as? EstadoUi.Exito)?.datos

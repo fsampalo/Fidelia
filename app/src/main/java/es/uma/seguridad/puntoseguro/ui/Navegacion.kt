@@ -20,7 +20,7 @@ import es.uma.seguridad.puntoseguro.modelo.EstadoUi
  * y se comprobará que la navegación no es un control de seguridad (sesión 2.5.3).
  */
 @Composable
-fun Navegacion(vistaModelo: VistaModelo) {
+fun Navegacion(vistaModelo: VistaModelo, sesionAbierta: Boolean = false) {
     val navController = rememberNavController()
     val estadoLogin by vistaModelo.estadoLogin.collectAsState()
     val estadoLista by vistaModelo.estadoLista.collectAsState()
@@ -31,7 +31,8 @@ fun Navegacion(vistaModelo: VistaModelo) {
     val estadoCanjes by vistaModelo.estadoCanjes.collectAsState()
     val resultadoCanje by vistaModelo.resultadoCanje.collectAsState()
 
-    NavHost(navController = navController, startDestination = "login") {
+    // Con la sesión ya desbloqueada (PuertaBiometrica) se empieza en la lista.
+    NavHost(navController = navController, startDestination = if (sesionAbierta) "lista" else "login") {
 
         composable("login") {
             PantallaLogin(

@@ -43,17 +43,11 @@ El dato más sensible son los **códigos canjeables**, porque equivalen a dinero
    cd backend
    python servidor_fidelia.py
    ```
-   Debe mostrar `Backend de Fidelia escuchando en http://0.0.0.0:8080`. Dejar esa terminal abierta y comprobar que responde con `curl http://localhost:8080/api/salud` (en Windows, `curl.exe`).
+   Así arranca en HTTP (8080), que la aplicación ya no acepta. Para usarla, arrancarlo en modo TLS como se explica en «Arrancar en modo TLS».
 3. Ejecutar la aplicación en un emulador con el botón ▶ de Android Studio.
 4. Entrar con `ana` / `Practica2024`. Otros usuarios de prueba: `luis` / `Practica2024` y `admin` / `Administrador`.
 
-La aplicación se conecta a `http://10.0.2.2:8080/`, que es el ordenador visto desde el emulador. Si no conecta, se puede usar el canal de adb:
-
-```
-adb reverse tcp:8080 tcp:8080
-```
-
-y cambiar `BASE_URL` en `datos/ApiServicio.kt` a `http://localhost:8080/`. **Este cambio no se sube al repositorio.**
+Desde el Bloque III la aplicación sólo habla HTTPS con `https://10.0.2.2:8443/` (10.0.2.2 es el ordenador visto desde el emulador): ver «Arrancar en modo TLS» más abajo. El emulador necesita PIN y una huella registrada para guardar la sesión cifrada.
 
 Versiones usadas: Kotlin 2.2.10, AGP 9.4.1, KSP 2.2.10-2.0.2.
 
@@ -68,36 +62,51 @@ La app funciona con cualquiera de los dos; con `servidor.py` el saldo y el canje
 
 ## Estado actual de la aplicación
 
-Versión base del Bloque II (etiqueta `v1.0-bloque2`):
+Versión consolidada del **Bloque III** (P3.1, P3.2 y P3.3). Sobre la funcionalidad del Bloque II (acceso, saldo, historial, canje de códigos, enlace profundo `fidelia://detalle/{id}` y escaneo de tiques):
 
-- **Acceso** con usuario y contraseña contra `/api/login`.
-- **Saldo de puntos** (`/api/saldo`) e **historial de movimientos** (`/api/elementos`), con copia local de los movimientos en Room para verlos sin conexión.
-- **Canje de puntos** por códigos de descuento (`/api/catalogo` y `/api/canjes`): el servidor comprueba el saldo y genera el código; la app guarda una copia de los códigos en Room.
-- **Detalle** de un movimiento (`/api/elementos/{id}`).
-- **Enlace profundo** `fidelia://detalle/{id}`. Para probarlo con la app cerrada:
-  ```
-  adb shell am start -a android.intent.action.VIEW -d "fidelia://detalle/2" es.uma.seguridad.puntoseguro
-  ```
-- **Escaneo de tiques** con la cámara: el permiso se pide al pulsar el botón y, si se deniega, el resto de la aplicación sigue funcionando. Las fotos se guardan en el dispositivo; todavía no suman puntos porque el backend no tiene dónde recibirlas.
-- **`FLAG_SECURE`** en la ventana principal.
+- **Datos en reposo (P3.1):** la sesión se guarda cifrada (AES-256-GCM) con una clave del almacén del sistema que exige huella; al abrir la aplicación se pide desbloquearla (`ui/PuertaBiometrica.kt`). Los códigos canjeables se guardan cifrados en Room con una segunda clave. Sin registros sensibles en logcat.
+- **Datos en tránsito (P3.2):** HTTPS obligatorio (`res/xml/network_security_config.xml`), anclaje de clave pública con recambio y caducidad. Las excepciones de laboratorio (autoridad del laboratorio y almacén del usuario) sólo existen en la variante de depuración (`app/src/debug/res/`); el release confía sólo en autoridades del sistema.
+- **Endurecimiento (P3.3):** firma de publicación con la clave del grupo, copias de seguridad cerradas, `FLAG_SECURE` sólo en detalle y canjes, registros sólo en depuración, R8 activo para toda la aplicación y detección de instrumentación.
 
-La aplicación es **insegura a propósito**, como punto de partida del Bloque III: guarda la sesión, los datos, los códigos y las fotos sin cifrar, registra información sensible en logcat y se comunica por HTTP sin cifrar. El inventario siguiente recoge qué queda expuesto, y el [documento de alcance](docs/documento_alcance.md) añade la superficie expuesta y el modelo de amenazas.
+Todo está explicado, con lo que queda fuera, en el [documento de diseño de seguridad](docs/documento_diseno_seguridad.md). La [nota de puesta en marcha](docs/puesta_en_marcha.md) es la que recibe el grupo auditor.
 
-## Inventario de datos sensibles.
+### Arrancar en modo TLS
 
-| Dato | Dónde se guarda hoy | Quién puede leerlo hoy | Cómo se protegerá |
-|---|---|---|---|
-| Token de sesión | `shared_prefs/sesion.xml`, en claro | Cualquiera con adb y depuración activada | A completar en el Bloque III |
-| Token de sesión | logcat (`Log.d` del repositorio e interceptor de red) | Cualquiera con adb; informes de errores | A completar en el Bloque III |
-| Usuario y contraseña | logcat (interceptor en nivel `BODY`) y tráfico HTTP sin cifrar | Cualquiera con adb; cualquiera en la misma red | A completar en el Bloque III |
-| Nombre de usuario | `sesion.xml` y columna `propietario` de la base de datos | Cualquiera con adb y depuración activada | A completar en el Bloque III |
-| Historial de movimientos | `databases/appbase.db` (y `-wal`), sin cifrar | Cualquiera con adb; copias de seguridad (`allowBackup="true"`) | A completar en el Bloque III |
-| Historial de movimientos | Tráfico HTTP sin cifrar | Cualquiera en la misma red | A completar en el Bloque III |
-| Saldo de puntos | Tráfico HTTP sin cifrar (`/api/saldo`) | Cualquiera en la misma red | A completar en el Bloque III |
-| Códigos canjeables | Tabla `canjes` de `appbase.db`, sin cifrar | Cualquiera con adb; copias de seguridad. Quien los lea puede gastarlos | A completar en el Bloque III |
-| Códigos canjeables | Tráfico HTTP sin cifrar (`/api/canjes`) | Cualquiera en la misma red | A completar en el Bloque III |
-| Fotos de los tiques | `files/tiques/*.jpg`, sin cifrar | Cualquiera con adb; copias de seguridad | A completar en el Bloque III |
-| Datos personales (DNI, correo) | Tráfico HTTP de `/api/perfil` y logcat | Cualquiera en la misma red; cualquiera con adb | A completar en el Bloque III |
+Los certificados del backend se generan **una vez** con `backend/generar_certificado.sh` (desde Git Bash, no PowerShell). La autoridad (`ca.pem`) ya está copiada en `app/src/debug/res/raw/cert_laboratorio.pem` (sólo depuración) y los dos resúmenes en las dos configuraciones de red (`src/main` y `src/debug`). Para probar la variante de **publicación** hay que instalar `ca.pem` como autoridad del sistema en el emulador: ver [docs/puesta_en_marcha.md](docs/puesta_en_marcha.md), apartado 2. Las claves privadas (`*clave*.pem`) no están en git: pedídselas al responsable del servidor.
+
+```
+cd backend
+$env:PUERTO=8443; $env:CERT="cert.pem"; $env:CLAVE="clave.pem"; py servidor_fidelia.py
+```
+
+La aplicación apunta a `https://10.0.2.2:8443/`. **Si se regeneran los certificados, hay que actualizar los dos `<pin>`** de los dos `network_security_config.xml` (procedimiento de rotación, apartado 3.3 del documento de diseño).
+
+### Construir la variante de publicación
+
+1. Copiar `claves.properties.ejemplo` como `claves.properties` en la raíz y poner la contraseña del almacén del grupo (`claves-grupo.jks`, también en la raíz). Ninguno de los dos va a git.
+2. `.\gradlew.bat assembleRelease` y comprobar la firma con `apksigner verify --print-certs -v appuild\outputspk
+eleasepp-release.apk`.
+
+Sin esos dos ficheros el proyecto compila igual en depuración.
+
+## Inventario de datos sensibles
+
+Columna de protección completada en P3.1 (dato en reposo) y ampliada en P3.2 y P3.3.
+
+| Dato | Dónde está | Control aplicado | Contra quién protege | Qué queda fuera |
+|---|---|---|---|---|
+| Token de sesión | `shared_prefs/sesion.xml` | Cifrado AES-256-GCM con `clave_sesion` del almacén, que exige huella y se invalida con una huella nueva | Ladrón con el terminal; extracción del fichero; incluso privilegios totales sin la persona | En memoria mientras la sesión está abierta; el nombre del fichero y del campo siguen visibles |
+| Token de sesión | logcat | Retirado el `Log.d` del objeto; interceptor sólo en depuración y en `BASIC` | Quien lee el registro (adb, informes de errores) | — |
+| Token de sesión | Tráfico | HTTPS con anclaje | Atacante de red | Es predecible (`base64(usuario:hora)`): problema del servidor |
+| Usuario y contraseña | Tráfico y logcat | HTTPS con anclaje; sin cuerpos en el registro | Atacante de red; quien lee el registro | Visibles con instrumentación del proceso |
+| Nombre de usuario | `sesion.xml` y columna `propietario` | Cifrado dentro del paquete de sesión; en la base de datos, en claro | Extracción de `sesion.xml` | Columna `propietario` legible en la base de datos |
+| Historial de movimientos | `databases/appbase.db` | Excluido de copia en la nube y transferencia; borrado al cerrar sesión | Copias de seguridad | **Sin cifrar** en el dispositivo (riesgo asumido R4) |
+| Historial de movimientos | Tráfico | HTTPS con anclaje | Atacante de red | El servidor entrega movimientos ajenos (R1) |
+| Saldo de puntos | Tráfico | HTTPS con anclaje | Atacante de red | En pantalla |
+| Códigos canjeables | Tabla `canjes` de `appbase.db` | Columna `codigoCifrado` con AES-256-GCM y `clave_canjes`; excluida de copias; `FLAG_SECURE` en la pantalla de canjes | Extracción del fichero y copias; vista de recientes y capturas | La clave no exige huella: con control del proceso se descifran (R5) |
+| Códigos canjeables | Tráfico | HTTPS con anclaje | Atacante de red | — |
+| Fotos de los tiques | `files/tiques/*.jpg` | Excluidas de copia y transferencia; borradas al cerrar sesión | Copias de seguridad | **Sin cifrar** en el dispositivo (R4) |
+| Datos personales (DNI, correo) | Tráfico de `/api/perfil` | HTTPS con anclaje. La aplicación no los guarda ni los muestra | Atacante de red | — |
 
 ## Reconocimiento de una aplicación real
 

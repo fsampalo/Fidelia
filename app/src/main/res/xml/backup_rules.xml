@@ -1,13 +1,27 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    PASO 3 - El mismo criterio, para Android 11 y anteriores
+
+    Destino:  app/src/main/res/xml/backup_rules.xml
+
+    Ese fichero YA EXISTE en vuestro proyecto: lo genera Android Studio y el
+    manifiesto ya lo declara en android:fullBackupContent. Se sustituye su
+    contenido por esto, sin tocar el manifiesto.
+
+    Android cambio el formato de estas reglas en la version 12. El fichero
+    nuevo es reglas_copia.xml, que esta al lado; este es el formato viejo, y
+    se declara en el manifiesto con android:fullBackupContent.
+
+    Como el proyecto tiene minSdk 26, hay terminales que usaran uno y
+    terminales que usaran el otro. Si solo se declara el nuevo, los
+    terminales antiguos se quedan con el comportamiento por omision.
+
+    Ese detalle es exactamente el tipo de hallazgo que busca una auditoria:
+    una medida bien puesta que no cubre toda la base instalada.
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="database"   path="." />
+    <!-- Fidelia: fotos de los tiques (AlmacenTiques, files/tiques/) -->
+    <exclude domain="file"       path="tiques/" />
 </full-backup-content>

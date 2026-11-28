@@ -11,9 +11,10 @@ import androidx.room.*
    mostrarlos cuando no hay conexión. Room es una capa sobre SQLite que escribe
    el SQL por ti y comprueba las consultas al compilar.
 
-   AVISO: el fichero de base de datos se escribe SIN CIFRAR. No es un descuido,
-   es el comportamiento por defecto de Room. En la sección 5.3 lo sacarás del
-   dispositivo y lo abrirás; en la práctica P3.1 lo cifrarás.
+   El fichero de base de datos NO se cifra entero (decisión de grupo, P3.1):
+   sólo el campo más sensible, el código canjeable, va cifrado. El historial
+   de movimientos sigue legible para quien extraiga el fichero: riesgo asumido
+   en el apartado 5 del documento de diseño de seguridad.
    ========================================================================== */
 
 /**
@@ -59,12 +60,16 @@ interface MovimientoDao {
 /**
  * Copia local de los códigos canjeados, para verlos sin conexión.
  *
- * AVISO: se guardan SIN CIFRAR, como el resto del Bloque II. Son el dato más
- * sensible de la aplicación y una de las primeras cosas que proteger en P3.1.
+ * P3.1 (grupo): el código se guarda CIFRADO (AES-GCM con la clave
+ * Cripto.ALIAS_CANJES del almacén del sistema), con el formato nonce:cifrado
+ * en base64. Como cada cifrado lleva un nonce nuevo, el código cifrado ya no
+ * sirve de clave primaria: se usa un identificador autoincremental y la copia
+ * se reemplaza entera en cada sincronización (reemplazarDe).
  */
 @Entity(tableName = "canjes")
 data class CanjeEntidad(
-    @PrimaryKey val codigo: String,
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val codigoCifrado: String,
     val descripcion: String,
     val puntos: Int,
     val fecha: String,
@@ -82,9 +87,16 @@ interface CanjeDao {
 
     @Query("DELETE FROM canjes WHERE propietario = :propietario")
     suspend fun borrarDe(propietario: String)
+
+    /** Sustituye la copia local de un propietario por la recibida del servidor. */
+    @Transaction
+    suspend fun reemplazarDe(propietario: String, canjes: List<CanjeEntidad>) {
+        borrarDe(propietario)
+        guardar(canjes)
+    }
 }
 
-@Database(entities = [MovimientoEntidad::class, CanjeEntidad::class], version = 2, exportSchema = false)
+@Database(entities = [MovimientoEntidad::class, CanjeEntidad::class], version = 3, exportSchema = false)
 abstract class BaseDatos : RoomDatabase() {
 
     abstract fun movimientoDao(): MovimientoDao
@@ -107,8 +119,11 @@ abstract class BaseDatos : RoomDatabase() {
                     BaseDatos::class.java,
                     NOMBRE_FICHERO
                 )
-                    // Versión 2 añade la tabla de canjes. En desarrollo basta con
-                    // rehacer la base de datos: es sólo una copia de lo del servidor.
+                    // Versión 2 añade la tabla de canjes; la 3 cifra el código.
+                    // Basta con rehacer la base de datos: es sólo una copia de lo
+                    // del servidor. Rehacerla además elimina los códigos que la
+                    // versión 2 dejó en claro (P3.1 paso 3: cifrar desde la N+1
+                    // no protege lo que escribió la N).
                     .fallbackToDestructiveMigration(true)
                     .build().also { instancia = it }
             }
