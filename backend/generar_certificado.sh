@@ -17,6 +17,12 @@
 #
 # Uso:   EXTRA=192.168.1.50 ./generar_certificado.sh
 #        EXTRA es la IP de vuestro ordenador en la red local.
+#
+#        ./generar_certificado.sh --actualizar-app
+#        Ademas copia ca.pem a la app (variante debug) y escribe los dos
+#        resumenes nuevos en los <pin> de las dos network_security_config.xml.
+#        Es lo que necesita quien clona el repositorio: las claves privadas
+#        NO estan en git, asi que genera las suyas y la app las acepta.
 # ---------------------------------------------------------------------------
 set -e
 
@@ -102,3 +108,26 @@ echo
 echo "  ACTUAL  (hoja en uso)      $(huella cert.pem)"
 echo "  RESERVA (hoja de recambio) $(huella cert_reserva.pem)"
 echo
+
+# --- 4. Opcional: llevar el ancla y los pines a la aplicacion --------------
+if [ "${1:-}" = "--actualizar-app" ]; then
+    RAIZ="$(cd "$(dirname "$0")/.." && pwd)"
+    ACTUAL="$(huella cert.pem)"
+    RESERVA="$(huella cert_reserva.pem)"
+    cp ca.pem "$RAIZ/app/src/debug/res/raw/cert_laboratorio.pem"
+    for f in "$RAIZ/app/src/main/res/xml/network_security_config.xml" \
+             "$RAIZ/app/src/debug/res/xml/network_security_config.xml"; do
+        # El primer <pin> es el ACTUAL y el segundo el de RESERVA
+        awk -v a="$ACTUAL" -v r="$RESERVA" '
+            /<pin digest="SHA-256">/ {
+                n++
+                sub(/>[^<]*</, ">" (n == 1 ? a : r) "<")
+            }
+            { print }
+        ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+    done
+    echo "Aplicacion actualizada:"
+    echo "  app/src/debug/res/raw/cert_laboratorio.pem  <- ca.pem"
+    echo "  pines de las dos network_security_config.xml <- ACTUAL y RESERVA"
+    echo "Recompilad la aplicacion (variante debug) para que los use."
+fi

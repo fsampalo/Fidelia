@@ -49,3 +49,9 @@ backend/ca-clave.pem
 backend/ca.srl
 backend/clave.pem
 backend/clave_reserva.pem
+
+# Datos de ejecucion del backend (tiques recibidos)
+backend/estado_fidelia.json
+backend/estado_fidelia.json.tmp
+backend/tiques_usados.json
+backend/tiques_recibidos/
