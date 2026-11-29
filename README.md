@@ -35,57 +35,79 @@ El dato más sensible son los **códigos canjeables**, porque equivalen a dinero
 
 **Justificación del targetSdk**: se declara la versión estable más reciente para que el sistema aplique a la aplicación las restricciones de seguridad y privacidad más actuales.
 
-## Cómo compilar y ejecutar
+## Capturas
 
-1. Clonar el repositorio y abrir la carpeta raíz en Android Studio (**File → Open**). Esperar a que termine la sincronización de Gradle.
-2. Arrancar el backend de Fidelia, que está en la carpeta `backend/` (sólo necesita Python 3, sin dependencias):
-   ```
+| Saldo, tiques e historial | Mis tiques | Canje de puntos |
+|---|---|---|
+| <img src="imgs/historial_movimientos.png" width="260"> | <img src="imgs/tickets_prueba.png" width="260"> | <img src="imgs/puntos.png" width="260"> |
+| Los tiques aceptados aparecen como movimientos | Dos tiques aceptados y uno con el total retocado, rechazado en el propio móvil | Los puntos se canjean por códigos de un solo uso |
+
+Los tres tiques de prueba están en [`imgs/`](imgs/): `ticket1.jpeg` (Comic Stores, con QR tributario de VeriFactu), `ticket2.jpeg` (Mercadona, con código de barras) y `ticket3_editada.jpeg` (el mismo de Mercadona con el total **manipulado** a 11 010,65 €, que debe rechazarse).
+
+## Puesta en marcha desde cero (tras clonar)
+
+Lo necesario: Android Studio, Python 3 y **Git Bash** (viene con Git para Windows; trae `openssl`). En el repositorio **no hay ninguna clave privada ni contraseña** (lo exige la práctica): cada uno genera las suyas en el paso 2.
+
+1. **Abrir el proyecto.** `git clone`, y en Android Studio **File → Open** sobre la carpeta raíz. Esperar a que termine la sincronización de Gradle (descarga ML Kit).
+
+2. **Generar los certificados del backend** y llevarlos a la app. En **Git Bash**:
+   ```bash
    cd backend
-   python servidor_fidelia.py
+   ./generar_certificado.sh --actualizar-app
    ```
-   Así arranca en HTTP (8080), que la aplicación ya no acepta. Para usarla, arrancarlo en modo TLS como se explica en «Arrancar en modo TLS».
-3. Ejecutar la aplicación en un emulador con el botón ▶ de Android Studio.
-4. Entrar con `ana` / `Practica2024`. Otros usuarios de prueba: `luis` / `Practica2024` y `admin` / `Administrador`.
+   Crea una autoridad de laboratorio y dos certificados con sus claves privadas (que `.gitignore` deja fuera), copia la autoridad a la variante de depuración y escribe los dos resúmenes nuevos en los `<pin>` de las dos `network_security_config.xml`. **No subáis esos cambios**: con `git restore app/src/*/res` se vuelve a los del grupo.
 
-Desde el Bloque III la aplicación sólo habla HTTPS con `https://10.0.2.2:8443/` (10.0.2.2 es el ordenador visto desde el emulador): ver «Arrancar en modo TLS» más abajo. El emulador necesita PIN y una huella registrada para guardar la sesión cifrada.
+3. **Arrancar el backend en HTTPS** (PowerShell, en `backend/`):
+   ```powershell
+   $env:PUERTO=8443; $env:CERT="cert.pem"; $env:CLAVE="clave.pem"; py servidor_fidelia.py
+   ```
+   Debe decir `MODO TLS` y `... /api/canjes y /api/tiques`. En Linux o macOS: `PUERTO=8443 CERT=cert.pem CLAVE=clave.pem python3 servidor_fidelia.py`.
 
-Versiones usadas: Kotlin 2.2.10, AGP 9.4.1, KSP 2.2.10-2.0.2.
+4. **Preparar el emulador**: imagen con API 33 o superior, **PIN y una huella registrada** (Ajustes → Seguridad). Sin bloqueo de pantalla la sesión no se puede guardar cifrada.
 
-### Sobre el backend
+5. **Ejecutar la app** con ▶ (variante de depuración). En Android 17 pide **«Dispositivos cercanos / red local»**: hay que permitirlo, o la conexión al backend da *timeout*.
+
+6. **Entrar** con `ana` / `Practica2024` (también `luis` / `Practica2024` y `admin` / `Administrador`). Para la huella del emulador: `adb -e emu finger touch 1`.
+
+7. **Probar los tiques**: arrastrar las fotos de `imgs/` encima del emulador (quedan en *Download*), pulsar **«Subir tique desde la galería»**, ir a **Mis tiques** y **Enviar**. Resultado esperado con `ana` (1500 pts): `ticket1` **+25**, `ticket2` **+53**, `ticket3_editada` **«No se pudo leer: el total no cuadra con la suma de los artículos»**. Enviar dos veces el mismo tique: **«Este tique ya se ha usado»**.
+
+La variante de **publicación** no confía en la autoridad de laboratorio (sólo en las del sistema) y necesita la clave de firma del grupo, que no está en el repositorio: el APK firmado y las claves del backend con las que funciona van en el paquete de entrega, con su [nota de puesta en marcha](docs/puesta_en_marcha.md).
+
+Versiones usadas: Kotlin 2.2.10, AGP 9.4.1, KSP 2.2.10-2.0.2, ML Kit text-recognition 16.0.1 y barcode-scanning 17.3.0.
+
+### Si algo no funciona (emulador)
+
+- **`Failed to connect to /10.0.2.2:8081`**: al emulador le quedó el proxy de mitmproxy de la P3.2. `adb shell settings put global http_proxy :0`
+- **`SocketTimeoutException` hacia `10.0.2.2:8443` con el backend arrancado** (Android 17): falta el permiso de red local. Concederlo en el diálogo o con `adb shell pm grant es.uma.seguridad.puntoseguro android.permission.ACCESS_LOCAL_NETWORK`. Se pierde al desinstalar.
+- **`Pin verification failed`**: los certificados del backend no son los anclados en la app. Repetir el paso 2 y recompilar.
+- **«La sesión ha caducado» o «Saldo no disponible» tras reiniciar el backend**: las sesiones viven en memoria. Salir y volver a entrar.
+- **El selector de fotos sale vacío**: tiene su propia caché. Reiniciar el emulador (`adb reboot`).
+- **El backend deja de responder**: comprobar que sólo hay un proceso en el puerto (`netstat -ano | findstr :8443`).
+
+## Backend
 
 En `backend/` hay dos ficheros:
 
-- `servidor.py`: el backend común de la asignatura, **sin modificar**. Sirve por HTTP sin cifrar y tiene debilidades intencionadas (contraseñas en claro, tokens predecibles, sin comprobación de propietario), que son material de estudio para los Bloques III y IV.
-- `servidor_fidelia.py`: **amplía** el común sin tocarlo. Lo importa y añade las rutas del dominio: `GET /api/saldo`, `GET /api/catalogo`, `GET /api/canjes` y `POST /api/canjes`. Todas las rutas del común siguen igual, y admite el mismo modo TLS (`CERT` y `CLAVE`) para la P3.2.
+- `servidor.py`: el backend común de la asignatura, **sin modificar**. Tiene debilidades intencionadas (contraseñas en claro, tokens predecibles, sin comprobación de propietario), que son material de estudio para los Bloques III y IV.
+- `servidor_fidelia.py`: **amplía** el común sin tocarlo y añade `GET /api/saldo`, `GET /api/catalogo`, `GET /api/canjes`, `POST /api/canjes` y `POST /api/tiques`. El servidor decide siempre: comprueba el saldo antes de canjear, genera los códigos y, en los tiques, aplica una huella de un solo uso por tique (global), un máximo de 200 € por tique y 3 tiques por usuario y día. Vacía el historial de ejemplo del común: en él aparecen los tiques aceptados. Guarda saldos, canjes, tiques usados y movimientos en `estado_fidelia.json` (fuera de git; para empezar de cero, borrarlo y reiniciar).
 
-La app funciona con cualquiera de los dos; con `servidor.py` el saldo y el canje aparecen como no disponibles. Los usuarios y contraseñas son de prueba, no credenciales reales. No debe usarse fuera del aula.
+Los usuarios y contraseñas son de prueba. No debe usarse fuera del aula.
 
 ## Estado actual de la aplicación
 
-Versión consolidada del **Bloque III** (P3.1, P3.2 y P3.3). Sobre la funcionalidad del Bloque II (acceso, saldo, historial, canje de códigos, enlace profundo `fidelia://detalle/{id}` y escaneo de tiques):
+Versión consolidada del **Bloque III** (P3.1, P3.2 y P3.3):
 
-- **Datos en reposo (P3.1):** la sesión se guarda cifrada (AES-256-GCM) con una clave del almacén del sistema que exige huella; al abrir la aplicación se pide desbloquearla (`ui/PuertaBiometrica.kt`). Los códigos canjeables se guardan cifrados en Room con una segunda clave. Sin registros sensibles en logcat.
-- **Datos en tránsito (P3.2):** HTTPS obligatorio (`res/xml/network_security_config.xml`), anclaje de clave pública con recambio y caducidad. Las excepciones de laboratorio (autoridad del laboratorio y almacén del usuario) sólo existen en la variante de depuración (`app/src/debug/res/`); el release confía sólo en autoridades del sistema.
-- **Endurecimiento (P3.3):** firma de publicación con la clave del grupo, copias de seguridad cerradas, `FLAG_SECURE` sólo en detalle y canjes, registros sólo en depuración, R8 activo para toda la aplicación y detección de instrumentación.
+- **Funcionalidad:** acceso con usuario y contraseña, saldo, historial de movimientos, canje de puntos por códigos, enlace profundo `fidelia://detalle/{id}` y **tiques de compra que suman puntos**: se fotografían o se eligen de la galería, se leen en el móvil con ML Kit (código de barras o QR de VeriFactu, CIF, fecha, total cotejado con la suma de los artículos) y el servidor abona el 5 %.
+- **Datos en reposo (P3.1):** sesión cifrada (AES-256-GCM) con una clave del almacén del sistema que exige huella (`ui/PuertaBiometrica.kt`); códigos canjeables cifrados en Room con una segunda clave.
+- **Datos en tránsito (P3.2):** HTTPS obligatorio y anclaje de clave pública con recambio y caducidad. Las excepciones de laboratorio sólo existen en la variante de depuración (`app/src/debug/res/`).
+- **Endurecimiento (P3.3):** firma de publicación con la clave del grupo, copias de seguridad cerradas, `FLAG_SECURE` en detalle, canjes y tiques, registros sólo en depuración, R8 activo y detección de instrumentación.
 
-Todo está explicado, con lo que queda fuera, en el [documento de diseño de seguridad](docs/documento_diseno_seguridad.md). La [nota de puesta en marcha](docs/puesta_en_marcha.md) es la que recibe el grupo auditor.
+Todo está explicado, con lo que queda fuera, en el [documento de diseño de seguridad](docs/documento_diseno_seguridad.md).
 
-### Arrancar en modo TLS
-
-Los certificados del backend se generan **una vez** con `backend/generar_certificado.sh` (desde Git Bash, no PowerShell). La autoridad (`ca.pem`) ya está copiada en `app/src/debug/res/raw/cert_laboratorio.pem` (sólo depuración) y los dos resúmenes en las dos configuraciones de red (`src/main` y `src/debug`). Para probar la variante de **publicación** hay que instalar `ca.pem` como autoridad del sistema en el emulador: ver [docs/puesta_en_marcha.md](docs/puesta_en_marcha.md), apartado 2. Las claves privadas (`*clave*.pem`) no están en git: pedídselas al responsable del servidor.
-
-```
-cd backend
-$env:PUERTO=8443; $env:CERT="cert.pem"; $env:CLAVE="clave.pem"; py servidor_fidelia.py
-```
-
-La aplicación apunta a `https://10.0.2.2:8443/`. **Si se regeneran los certificados, hay que actualizar los dos `<pin>`** de los dos `network_security_config.xml` (procedimiento de rotación, apartado 3.3 del documento de diseño).
-
-### Construir la variante de publicación
+### Construir la variante de publicación (custodio de la clave)
 
 1. Copiar `claves.properties.ejemplo` como `claves.properties` en la raíz y poner la contraseña del almacén del grupo (`claves-grupo.jks`, también en la raíz). Ninguno de los dos va a git.
-2. `.\gradlew.bat assembleRelease` y comprobar la firma con `apksigner verify --print-certs -v appuild\outputspk
-eleasepp-release.apk`.
+2. `.\gradlew.bat assembleRelease` y comprobar la firma con `apksigner verify --print-certs -v app\build\outputs\apk\release\app-release.apk`.
 
 Sin esos dos ficheros el proyecto compila igual en depuración.
 

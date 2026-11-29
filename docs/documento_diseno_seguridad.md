@@ -16,11 +16,14 @@ Paquete `es.uma.seguridad.puntoseguro` · minSdk 26 · targetSdk 37 · versión 
 
 Fidelia es una cartera de puntos de fidelización. El usuario entra con usuario y contraseña, consulta su saldo y el historial de movimientos, fotografía tiques de compra con la cámara y canjea puntos por **códigos de descuento**. El backend (`backend/servidor_fidelia.py`, que amplía el común sin modificarlo) es quien decide el saldo y genera los códigos.
 
+Desde la versión del Bloque III también **suma puntos por tiques de compra**: el usuario fotografía el tique o lo elige de la galería, la aplicación lo lee **en el propio móvil** (ML Kit, sin conexión) y envía lo leído con una foto reducida a `POST /api/tiques`. El servidor comprueba que ese tique no se haya usado nunca, por ningún usuario, aplica topes y abona el 5 % de lo pagado (1 punto = 1 céntimo).
+
 ### 1.2 Activos, por orden de valor
 
 | Activo | Por qué importa |
 |---|---|
 | Códigos canjeables | Equivalen a dinero: quien tiene el código lo gasta, sin ser el titular |
+| Saldo de puntos | Se convierte en códigos: inflarlo con tiques falsos o repetidos es fraude directo |
 | Token de sesión | Permite actuar como el usuario ante la API (consultar, canjear) |
 | Credenciales (usuario y contraseña) | Dan el token y, si se reutilizan, otras cuentas |
 | Historial de movimientos y fotos de tiques | Dicen dónde, cuándo y qué compra el usuario |
@@ -43,6 +46,20 @@ Fidelia es una cartera de puntos de fidelización. El usuario entra con usuario 
 2. **Alguien en la misma wifi.** No hay tráfico en claro (la plataforma lo bloquea antes de abrir el socket) y un proxy con su autoridad instalada en el terminal falla con `Pin verification failed`.
 3. **Un enlace preparado** `fidelia://detalle/…` abre la aplicación, pero siempre pasa por la puerta biométrica y el argumento sólo se acepta si es un entero.
 4. **Otro cliente** que cambia el identificador de `/api/elementos/{id}` sigue obteniendo datos ajenos: riesgo del servidor, declarado en el apartado 5.
+5. **Alguien que quiere puntos gratis** reenvía el mismo tique, o uno de internet, o modifica la aplicación para mandar un total inventado. Lo frenan el servidor (huella única del tique, topes) y el apartado 5 dice hasta dónde.
+
+### 1.5 Quién puede escribir qué, y dónde se comprueba
+
+La aplicación escribe en el servidor en dos rutas propias. **Todas las comprobaciones están en el servidor**, porque quien audite no usa nuestra pantalla, usa la API:
+
+| Ruta | Quién | Qué comprueba el servidor |
+|---|---|---|
+| `POST /api/canjes` | Sólo el titular del token: el usuario sale del token, nunca del cuerpo | Que la recompensa exista y que haya saldo, dentro de un bloqueo (dos canjes simultáneos no gastan el mismo saldo). El código lo genera el servidor con `secrets` |
+| `POST /api/tiques` | Ídem | Tamaño de la petición antes de leerla (≤ ~2 MB); código del tique (≥ 8 caracteres), fecha (no futura, ≤ 90 días), total (entero, > 0, ≤ 200 €), foto (JPEG válido, ≤ 1,5 MB); **huella SHA-256 del código, global y persistente** (`estado_fidelia.json`, junto con saldos, canjes y movimientos, para que sigan cuadrando tras un reinicio): un tique sólo puntúa una vez en todo el sistema; máximo 3 tiques por usuario y día. Comprobar y anotar la huella va dentro del mismo bloqueo |
+
+Lo que el servidor **no** puede comprobar es que el total leído sea real: lo lee la aplicación. Ver R17.
+
+**Disponibilidad del backend.** En la versión anterior el saludo TLS se hacía al aceptar la conexión, en el hilo principal: dos conexiones abiertas que no saludaban (un escaneo de puertos basta) dejaban el servidor sin responder a nadie. Ahora el saludo se hace en el hilo de cada conexión (`do_handshake_on_connect=False`) y cada conexión tiene un tiempo máximo de 15 s. Comprobado: con siete conexiones mudas abiertas sigue respondiendo.
 
 ---
 
@@ -89,7 +106,7 @@ Estados de la sesión (`SesionLocal.Estado`):
 
 - **La clave de canjes no exige autenticación.** La base de datos se lee desde corrutinas sin pantalla; una huella por consulta haría la aplicación inusable. Protege el fichero extraído o copiado, **no** frente a quien ejecuta código dentro de nuestro proceso o tiene privilegios totales con el terminal encendido (puede pedir a la aplicación que descifre). La alternativa estudiada, una clave con ventana de validez de unos segundos tras la huella, queda como mejora.
 - **El resto de la base de datos no se cifra**: historial de movimientos (título, contenido, fecha) y la descripción, puntos y fecha de cada canje. Con ellos no se puede gastar nada; revelan hábitos de compra. Cifrar la base de datos entera (SQLCipher) queda fuera del alcance.
-- **Las fotos de los tiques** (`files/tiques/*.jpg`) no se cifran. Están excluidas de copias y transferencias (apartado 4) y se borran al cerrar sesión.
+- **Las fotos de los tiques** (`files/tiques/*.jpg`, ahora a resolución completa) y el `.json` que acompaña a cada una (código, CIF, fecha, total, estado) no se cifran. Están excluidas de copias y transferencias (apartado 4), no se comparten salvo con la cámara mientras escribe (`FileProvider` no exportado) y se borran al cerrar sesión.
 - **La estructura sigue visible**: `sesion.xml` existe y su campo se llama `datos`; la tabla `canjes` existe. Se protege el valor, no la forma.
 - **El token descifrado vive en memoria** mientras el proceso está abierto. Es inevitable (hay que enviarlo al servidor).
 - **Migración:** la base de datos pasa a la versión 3 con migración destructiva, lo que elimina los códigos que la versión del Bloque II dejó en claro. La sesión antigua (`token` en claro) sólo desaparece al cerrar sesión o borrar datos; cifrar desde la versión N+1 no protege retroactivamente lo que escribió la N.
@@ -181,15 +198,15 @@ El backend se sirve por HTTPS en el puerto 8443 con una hoja firmada por una aut
 | El artefacto se firma con la clave del grupo, no con la de depuración | Cumplido | `signingConfigs.publicacion` lee `claves.properties` (fuera de git). Se verifica con `apksigner verify --print-certs -v`: el `Signer #1 certificate DN` es el del grupo y no `CN=Android Debug` |
 | El artefacto publicado no declara `android:debuggable` | Cumplido | No aparece en `aapt2 dump xmltree` del release. Confirmado también desde dentro: la medida de resiliencia no informa `FLAG_DEBUGGABLE` en publicación |
 | El artefacto publicado no lleva anclas de confianza de laboratorio | Cumplido | La autoridad del laboratorio y el almacén del usuario sólo están en la configuración de `src/debug`, dentro de `debug-overrides`. En el release, `aapt2 dump resources` no lista ningún recurso `raw/`: el certificado del laboratorio no viaja en el artefacto |
-| Ningún componente innecesario está exportado | Cumplido | Exportados: `MainActivity` (lanzador y enlace profundo, necesaria) y `androidx.profileinstaller.ProfileInstallReceiver` (de una dependencia, protegido por `android.permission.DUMP`, que sólo tiene el sistema). `InitializationProvider` y `MultiInstanceInvalidationService` de Room tienen `exported=false` |
+| Ningún componente innecesario está exportado | Cumplido | Exportados: `MainActivity` (lanzador y enlace profundo, necesaria) y `androidx.profileinstaller.ProfileInstallReceiver` (de una dependencia, protegido por `android.permission.DUMP`, que sólo tiene el sistema). `InitializationProvider` y `MultiInstanceInvalidationService` de Room tienen `exported=false`. Los tiques añaden nuestro `FileProvider` y, desde ML Kit, `MlKitInitProvider`, `MlKitComponentDiscoveryService`, `GoogleApiActivity` y tres componentes de `datatransport` (`TransportBackendDiscovery`, `JobInfoSchedulerService` con `BIND_JOB_SERVICE` y `AlarmManagerSchedulerBroadcastReceiver`): **todos** `exported=false` (informe de fusión de la variante de depuración) |
 | Cada permiso tiene justificación en una frase | Cumplido | Ver 4.2 |
 | El manifiesto fusionado del artefacto se ha revisado entero | Cumplido | `aapt2 dump xmltree --file AndroidManifest.xml app-release.apk` e informe `manifest-merger-release-report.txt` |
 | Las entradas por Intent y enlace profundo se validan y se han probado con datos anómalos | Cumplido | Argumento `NavType.IntType` (descarta no enteros y desbordamientos) y puerta biométrica antes de cualquier pantalla. Rango y propiedad no se validan en el cliente: el `-1` llega al repositorio y muestra un error genérico. Ver 4.5 |
-| Ningún componente reenvía Intents sin comprobar destino | No aplica | La aplicación no reenvía Intents recibidos. El único Intent que lanza es el de la cámara del sistema (`TakePicturePreview`) |
+| Ningún componente reenvía Intents sin comprobar destino | No aplica | La aplicación no reenvía Intents recibidos. Lanza dos Intents del sistema: la cámara (`TakePicture`, que recibe permiso temporal de escritura sobre **un** fichero vía `FileProvider` no exportado y limitado a `files/tiques/`) y el selector de fotos (`PickVisualMedia`, sin permisos: sólo llega la foto elegida, que se copia con tope de 20 MB y se comprueba que sea una imagen) |
 | Los testigos de acción (`PendingIntent`) son inmutables y con destino explícito | No aplica | La aplicación no crea `PendingIntent` (no hay notificaciones, alarmas ni widgets) |
 | Las copias de seguridad están controladas, en las dos versiones de las reglas | Cumplido | `allowBackup="false"` (copia en la nube). `data_extraction_rules.xml` (Android 12+) excluye `sharedpref`, `database` y `file/tiques/` en `<cloud-backup>` **y** `<device-transfer>`; `backup_rules.xml` (Android 11 y anteriores) lo mismo. Declarado y verificado en el manifiesto del artefacto (`@0x7f120000`/`@0x7f120001` resuelven a `xml/backup_rules` y `xml/data_extraction_rules`); **no verificado mediante una restauración real** |
 | No hay registros con información sensible en la versión publicada | Cumplido | `Registro` y el interceptor sólo existen con `BuildConfig.DEBUG`. La medida de resiliencia sí escribe en publicación (etiqueta `RESILIENCIA`), a propósito: ver 4.4 |
-| Las pantallas sensibles no aparecen en la vista de recientes | Cumplido | `VentanaSegura()` en la pantalla de detalle y en la de canjes (códigos). Se retiró el `FLAG_SECURE` global de `MainActivity` que dejó P2.3 |
+| Las pantallas sensibles no aparecen en la vista de recientes | Cumplido | `VentanaSegura()` en la pantalla de detalle, en la de canjes (códigos) y en «Mis tiques» (fotos y datos de compras). Se retiró el `FLAG_SECURE` global de `MainActivity` que dejó P2.3 |
 | El portapapeles y las notificaciones se han revisado | No aplica | La aplicación no escribe en el portapapeles (no hay `ClipboardManager` ni `setPrimaryClip`) y no hay ningún `SelectionContainer`, así que tampoco el usuario puede seleccionar un código para copiarlo. No emite notificaciones |
 | Las dependencias tienen versión fija y están inventariadas | Cumplido | Ver 4.7 |
 | La reducción de código está activa y cada regla de conservación tiene su motivo escrito | Cumplido | `optimization { enable = true }` sin `packageScope`. Cuatro reglas en `app/src/main/keepRules/reglas.keep`, cada una con su motivo. Ver 4.3 |
@@ -200,12 +217,14 @@ El backend se sirve por HTTPS en el puerto 8443 con una hoja firmada por una aut
 | Permiso | Origen | Justificación |
 |---|---|---|
 | `INTERNET` | Nuestro | Sin backend no hay saldo, historial ni canje |
+| `ACCESS_LOCAL_NETWORK` | Nuestro | Desde Android 17, una aplicación con `targetSdk 37` no puede conectar con direcciones privadas (el backend de laboratorio vive en `10.0.2.2`) sin este permiso de ejecución: las conexiones se descartan y dan *timeout*. Se pide al arrancar, sólo en Android 17+. Pertenece al grupo «Dispositivos cercanos» |
 | `CAMERA` | Nuestro | Se usa para fotografiar el tique; se pide en contexto al pulsar el botón y, si se deniega, el resto sigue funcionando. `uses-feature camera required="false"` |
+| `ACCESS_NETWORK_STATE` | `com.google.android.datatransport` (vía ML Kit) | La usa la biblioteca que envía las métricas de uso de ML Kit a Google para enviarlas sólo con red (ver R20). No da acceso a ningún dato del usuario |
 | `USE_BIOMETRIC` | `androidx.biometric` | Diálogo biométrico de la puerta de sesión |
 | `USE_FINGERPRINT` | `androidx.biometric` | Predecesor obsoleto de `USE_BIOMETRIC`, necesario en Android 8–9 (minSdk 26). Retirarlo dejaría sin biometría a esos terminales |
 | `es.uma.seguridad.puntoseguro.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | `androidx.core` | Permiso de firma que AndroidX declara con nuestro nombre de paquete para proteger receptores registrados en tiempo de ejecución. Lo publicamos sin haberlo escrito |
 
-Declarados por nosotros: 2. En el artefacto: 5 (incluido el permiso personalizado declarado y usado).
+Declarados por nosotros: 3. En el artefacto: 7 (incluido el permiso personalizado declarado y usado).
 
 ### 4.3 Reducción y ofuscación (R8)
 
@@ -261,9 +280,10 @@ Las que nos han hecho mirar dos veces:
 |---|---|---|---|
 | `androidx.profileinstaller:profileinstaller:1.4.0` | Compose / `activity` | Añade `ProfileInstallReceiver`, un componente **exportado** que no escribimos | Se queda: protegido por `DUMP`; riesgo asumido R8 |
 | `androidx.startup:startup-runtime:1.1.1` | `lifecycle`, `emoji2`, `profileinstaller` | `InitializationProvider` ejecuta código de bibliotecas antes de nuestro `onCreate` | Se queda: no exportado |
+| `com.google.mlkit:text-recognition:16.0.1` y `barcode-scanning:17.3.0` | Nosotros (tiques) | Leen el tique en el móvil, sin conexión. Arrastran `play-services-*`, componentes de Firebase y `com.google.android.datatransport`, que **envía métricas de uso de la API a Google** | Se quedan: riesgo asumido R20. Alternativa sin telemetría: OCR en el servidor |
 | `androidx.biometric:biometric:1.1.0` | Nosotros (P3.1) | Arrastra `USE_FINGERPRINT` | Se queda: necesario en Android 8–9 |
 
-Ninguna dependencia de publicidad, analítica ni identidad del dispositivo.
+Ninguna dependencia de publicidad ni identidad del dispositivo. **Sí hay telemetría**: la de ML Kit (R20). Las cifras de 19 declaradas y ~312 resueltas son anteriores a ML Kit; con él se declaran 21.
 
 ---
 
@@ -271,7 +291,7 @@ Ninguna dependencia de publicidad, analítica ni identidad del dispositivo.
 
 | # | Riesgo | Por qué se asume | Quién podría explotarlo |
 |---|---|---|---|
-| R1 | **Autorización del servidor**: `/api/elementos/{id}` devuelve movimientos de otros usuarios con cualquier token válido, y el enlace profundo es una forma cómoda de pedirlos | Vive en el servidor común, que no es objeto de la asignatura; ningún control del cliente lo arregla | Cualquier cliente con cuenta |
+| R1 | **Autorización del servidor**: `/api/elementos/{id}` devuelve movimientos de otros usuarios con cualquier token válido, y el enlace profundo es una forma cómoda de pedirlos. Desde que los tiques aceptados aparecen como movimientos, lo que se filtra es el total, el CIF del comercio y la fecha de las compras ajenas | Vive en el servidor común, que no es objeto de la asignatura; ningún control del cliente lo arregla | Cualquier cliente con cuenta |
 | R2 | **Token predecible**: `base64(usuario:marca_de_tiempo)` se fabrica sin interceptar nada | Igual que R1: es del servidor. HTTPS no lo cambia | Cualquiera que conozca un nombre de usuario |
 | R3 | `Access-Control-Allow-Origin: *` y cabecera `Server` con la versión de Python | Del servidor común | Una página web que el usuario visite; reconocimiento |
 | R4 | **Historial de movimientos y fotos de tiques sin cifrar** en el dispositivo | No permiten gastar nada y cifrar la base de datos entera o los ficheros queda fuera del alcance. Excluidos de copias y transferencias, borrados al cerrar sesión | Quien extraiga los ficheros con privilegios |
@@ -287,3 +307,8 @@ Ninguna dependencia de publicidad, analítica ni identidad del dispositivo.
 | R14 | **Caducidad del anclaje** el 2026-12-31: si nadie renueva, se pierde el anclaje sin aviso | Es la válvula que evita dejar la aplicación inservible | Atacante de red, a partir de esa fecha |
 | R15 | **Copias de seguridad** comprobadas sólo en el manifiesto, no con una restauración real | `adb backup` está desactivado desde Android 12 y la copia real exige una cuenta de Google | — |
 | R16 | **No se usa** `tools:replace="android:allowBackup"`: ninguna dependencia declara `allowBackup` y la línea sería inerte (Gradle avisa de ello). Si una dependencia lo declarase en el futuro, la fusión del manifiesto fallaría y nos obligaría a decidir | Preferimos el aviso a una sustitución silenciosa | — |
+| R17 | **El servidor se fía del total que envía la aplicación**: quien modifique el APK o llame a la API directamente puede mandar el total que quiera | Verificar un tique de papel exige integración con el comercio o con la Agencia Tributaria, fuera de alcance. Se acota el daño: 200 € por tique, 3 por día y usuario, 90 días, huella global de un solo uso, foto guardada en el servidor para revisión manual y lista opcional de comercios adheridos | Cualquier usuario con cuenta |
+| R18 | **Un tique con dos códigos** (QR de VeriFactu y código de barras) da dos identificadores si en una foto se tapa el QR, y podría puntuar dos veces | La aplicación prefiere siempre el QR. Mejora prevista: segunda huella con CIF + fecha + total | Usuario con cuenta |
+| R19 | **Tiques ajenos**: la galería facilita usar fotos de tiques que no son del usuario (de internet, de otra persona) | La huella global impide que el mismo tique puntúe dos veces, lo use quien lo use; no se puede saber quién pagó | Usuario con cuenta |
+| R20 | **ML Kit** (versión incluida) añade dependencias de Google, componentes al manifiesto y **envía métricas de uso de la API a Google** | Es el precio de leer el tique gratis y sin conexión. No envía la imagen ni el texto leído | Google (privacidad) |
+| R21 | **Fotos de tiques en claro en el servidor** (`backend/tiques_recibidos/`), con datos personales de compra | Son la prueba para revisión manual. No viajan en el paquete ni en git (`.gitignore`) | Quien acceda al servidor |

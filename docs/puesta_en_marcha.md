@@ -74,6 +74,8 @@ Si el emulador no llega a 10.0.2.2 (el acceso falla con `SocketTimeoutException`
 
 ## 4. Instalar y abrir
 
+**En Android 17 o posterior** la aplicación pide al arrancar el permiso **«Dispositivos cercanos / red local»** (`ACCESS_LOCAL_NETWORK`). Hay que concederlo: sin él, Android descarta las conexiones a `10.0.2.2` y el acceso falla con `SocketTimeoutException`. En la imagen API 33 recomendada no se pide.
+
 ```powershell
 adb install app-release.apk
 adb shell am start -n es.uma.seguridad.puntoseguro/.MainActivity
@@ -94,7 +96,9 @@ Son credenciales de laboratorio, sin valor fuera del aula. El backend guarda tod
 ## 6. Qué esperar
 
 1. Acceso con usuario y contraseña → **«Proteger tu sesión»**: confirmad con la huella (`adb emu finger touch 1`).
-2. Lista de movimientos, saldo, «Canjear puntos» y «Escanear tique» (pide la cámara).
+2. Lista de movimientos, saldo, «Canjear puntos», «Escanear tique» (pide la cámara) y «Subir tique desde la galería».
+   - **Tiques:** la foto se lee en el móvil y queda en «Mis tiques» como *Pendiente*; al pulsar **Enviar** el servidor suma el 5 % del total en puntos. Un mismo tique sólo puntúa una vez (409), hay un máximo de 3 por usuario y día (429) y de 200 € por tique. Para meter una foto en la galería del emulador: `adb push tique.jpg /sdcard/Pictures/` y `adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/tique.jpg`.
+   - El backend guarda saldos, canjes, tiques usados y movimientos en `backend/estado_fidelia.json` y guarda las fotos en `backend/tiques_recibidos/`. Para empezar de cero, borrad ambos y reiniciadlo.
 3. Cerrar la aplicación de verdad y volver a abrirla → **«Desbloquear tus datos»**:
    ```powershell
    adb shell am force-stop es.uma.seguridad.puntoseguro
