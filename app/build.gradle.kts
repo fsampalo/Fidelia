@@ -95,4 +95,6 @@ dependencies {
     implementation(libs.navigation.compose)
     implementation(libs.biometric)
     implementation(libs.fragment.ktx)
+    implementation(libs.mlkit.texto)
+    implementation(libs.mlkit.codigos)
 }

@@ -14,6 +14,8 @@ okhttp = "4.12.0"
 serializacion = "1.11.0"
 lifecycle = "2.8.7"
 navigation = "2.10.2"
+mlkitTexto = "16.0.1"
+mlkitCodigos = "17.3.0"
 biometria = "1.1.0"
 fragment = "1.8.5"
 
@@ -43,6 +45,9 @@ lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel
 navigation-compose = { module = "androidx.navigation:navigation-compose", version.ref = "navigation" }
 biometric = { module = "androidx.biometric:biometric", version.ref = "biometria" }
 fragment-ktx = { module = "androidx.fragment:fragment-ktx", version.ref = "fragment" }
+# ML Kit en su versión INCLUIDA en la app: gratis, sin conexión y sin Google Play
+mlkit-texto = { module = "com.google.mlkit:text-recognition", version.ref = "mlkitTexto" }
+mlkit-codigos = { module = "com.google.mlkit:barcode-scanning", version.ref = "mlkitCodigos" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

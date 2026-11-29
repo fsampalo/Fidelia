@@ -26,6 +26,9 @@ fun Navegacion(vistaModelo: VistaModelo, sesionAbierta: Boolean = false) {
     val estadoLista by vistaModelo.estadoLista.collectAsState()
     val estadoDetalle by vistaModelo.estadoDetalle.collectAsState()
     val tiques by vistaModelo.tiques.collectAsState()
+    val listaTiques by vistaModelo.listaTiques.collectAsState()
+    val trabajandoTique by vistaModelo.trabajandoTique.collectAsState()
+    val avisoTique by vistaModelo.avisoTique.collectAsState()
     val estadoSaldo by vistaModelo.estadoSaldo.collectAsState()
     val estadoCatalogo by vistaModelo.estadoCatalogo.collectAsState()
     val estadoCanjes by vistaModelo.estadoCanjes.collectAsState()
@@ -39,9 +42,17 @@ fun Navegacion(vistaModelo: VistaModelo, sesionAbierta: Boolean = false) {
                 estado = estadoLogin,
                 onEntrar = { usuario, clave -> vistaModelo.entrar(usuario, clave) }
             )
-            if (estadoLogin is EstadoUi.Exito) {
-                navController.navigate("lista") {
-                    popUpTo("login") { inclusive = true }
+            // La navegación se lanza UNA vez por cambio de estado, no en cada
+            // recomposición: antes se llamaba desde la composición y apilaba
+            // varias copias de "lista" (al pulsar Atrás salía otra vez la lista),
+            // y el resultado del permiso de cámara podía llegar a la copia que
+            // no estaba en pantalla.
+            LaunchedEffect(estadoLogin) {
+                if (estadoLogin is EstadoUi.Exito) {
+                    navController.navigate("lista") {
+                        popUpTo("login") { inclusive = true }
+                        launchSingleTop = true
+                    }
                 }
             }
         }
@@ -55,8 +66,13 @@ fun Navegacion(vistaModelo: VistaModelo, sesionAbierta: Boolean = false) {
                 estado = estadoLista,
                 saldo = estadoSaldo,
                 tiques = tiques,
+                trabajandoTique = trabajandoTique,
+                avisoTique = avisoTique,
                 onCanjes = { navController.navigate("canjes") },
-                onFotoTomada = { vistaModelo.guardarTique(it) },
+                onNuevaFoto = { vistaModelo.nuevaFotoTique() },
+                onFotoTerminada = { vistaModelo.fotoTiqueTerminada(it) },
+                onFotoGaleria = { vistaModelo.tiqueDeGaleria(it) },
+                onMisTiques = { navController.navigate("tiques") },
                 onRecargar = {
                     vistaModelo.cargarElementos()
                     vistaModelo.cargarSaldo()
@@ -68,6 +84,17 @@ fun Navegacion(vistaModelo: VistaModelo, sesionAbierta: Boolean = false) {
                     }
                 },
                 onAbrir = { identificador -> navController.navigate("detalle/$identificador") }
+            )
+        }
+
+        composable("tiques") {
+            LaunchedEffect(Unit) { vistaModelo.cargarListaTiques() }
+            PantallaTiques(
+                tiques = listaTiques,
+                trabajando = trabajandoTique,
+                onEnviar = { vistaModelo.enviarTique(it) },
+                onBorrar = { vistaModelo.borrarTique(it) },
+                onVolver = { navController.popBackStack() }
             )
         }
 

@@ -3,8 +3,13 @@
     xmlns:tools="http://schemas.android.com/tools">
     <!-- INTERNET: la aplicación no funciona sin el backend (saldo, canje, historial). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- ACCESS_LOCAL_NETWORK: desde Android 17 (targetSdk 37) una app no puede
+         hablar con direcciones privadas (10.0.2.2, 192.168.x.x) sin este permiso
+         de ejecucion. El backend de laboratorio vive en una de ellas.
+         Se pide al arrancar, en MainActivity. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- CAMERA: se usa de verdad, para fotografiar el tique en PantallaLista
-         (TakePicturePreview). Se pide en contexto al pulsar el botón y, si se
+         (TakePicture, a resolución completa, vía FileProvider). Se pide en contexto al pulsar el botón y, si se
          deniega, el resto de la aplicación sigue funcionando. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -42,6 +47,21 @@
                 <data android:scheme="fidelia" android:host="detalle" />
             </intent-filter>
         </activity>
+
+        <!-- Tiques: la cámara del sistema escribe la foto a resolución completa
+             en files/tiques/ a través de este proveedor. No está exportado: la
+             cámara sólo recibe permiso temporal sobre UNA dirección concreta
+             (grantUriPermissions), y rutas_tiques.xml limita qué carpeta se
+             puede compartir. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.tiques"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/rutas_tiques" />
+        </provider>
     </application>
 
 </manifest>

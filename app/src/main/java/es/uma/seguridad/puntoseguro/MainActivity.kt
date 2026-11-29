@@ -1,6 +1,9 @@
 package es.uma.seguridad.puntoseguro
 
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModel
@@ -39,6 +42,15 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         Resiliencia.comprobar(this)
 
+        // Android 17: sin ACCESS_LOCAL_NETWORK las conexiones al backend de
+        // laboratorio (direccion privada) se descartan y dan timeout.
+        if (Build.VERSION.SDK_INT >= 37 &&
+            checkSelfPermission(PERMISO_RED_LOCAL) != PackageManager.PERMISSION_GRANTED
+        ) {
+            registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+                .launch(PERMISO_RED_LOCAL)
+        }
+
         val sesion = SesionLocal(applicationContext)
         val baseDatos = BaseDatos.obtener(applicationContext)
         val repositorio = Repositorio(
@@ -46,7 +58,8 @@ class MainActivity : FragmentActivity() {
             sesion = sesion,
             dao = baseDatos.movimientoDao(),
             tiques = AlmacenTiques(applicationContext),
-            canjeDao = baseDatos.canjeDao()
+            canjeDao = baseDatos.canjeDao(),
+            lector = LectorTiques(applicationContext)
         )
 
         setContent {
@@ -63,6 +76,8 @@ class MainActivity : FragmentActivity() {
         }
     }
 }
+
+private const val PERMISO_RED_LOCAL = "android.permission.ACCESS_LOCAL_NETWORK"
 
 class FabricaVistaModelo(private val repositorio: Repositorio) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")

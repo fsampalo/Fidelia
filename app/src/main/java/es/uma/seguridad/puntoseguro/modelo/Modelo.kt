@@ -167,3 +167,55 @@ sealed interface ResultadoCanje {
     data object SaldoInsuficiente : ResultadoCanje
     data class Fallo(val motivo: MotivoError) : ResultadoCanje
 }
+
+/* --------------------------------------------------------------------------
+   TIQUES: puntos por compra (POST /api/tiques)
+
+   El tique se lee EN EL MÓVIL (ML Kit, sin conexión y gratis): código de
+   barras, CIF, fecha y total. El servidor comprueba que el tique no se haya
+   usado antes y suma el 5 % de lo pagado en puntos.
+   -------------------------------------------------------------------------- */
+
+/** En qué punto está un tique guardado en el dispositivo. */
+@Serializable
+enum class EstadoTique { ILEGIBLE, PENDIENTE, ACEPTADO, RECHAZADO }
+
+/**
+ * Lo que la app sabe de un tique. Se guarda junto a la foto, en un .json con
+ * el mismo nombre, para que el estado sobreviva a cerrar la aplicación.
+ */
+@Serializable
+data class RegistroTique(
+    val fichero: String = "",
+    val estado: EstadoTique = EstadoTique.ILEGIBLE,
+    val codigo: String? = null,
+    val cif: String? = null,
+    val fecha: String? = null,
+    val totalCentimos: Int? = null,
+    val puntos: Int? = null,
+    /** Por qué no se pudo leer, o por qué lo rechazó el servidor. */
+    val motivo: String? = null
+)
+
+/** Petición de POST /api/tiques. La foto va en JPEG codificado en base64. */
+@Serializable
+data class PeticionTique(
+    val codigo: String,
+    val cif: String,
+    val fecha: String,
+    val totalCentimos: Int,
+    val foto: String
+)
+
+/** Respuesta de POST /api/tiques */
+@Serializable
+data class RespuestaTique(
+    val puntos: Int = 0,
+    val saldo: Int = 0
+)
+
+/** Cuerpo de error de las rutas de Fidelia: {"error": "..."} */
+@Serializable
+data class RespuestaError(
+    val error: String = ""
+)

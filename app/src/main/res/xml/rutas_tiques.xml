@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Única carpeta que FileProvider puede compartir: la de las fotos de tiques. -->
+<paths>
+    <files-path name="tiques" path="tiques/" />
+</paths>
