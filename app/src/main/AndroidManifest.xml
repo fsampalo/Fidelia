@@ -35,6 +35,21 @@
                 <data android:scheme="fidelia" android:host="detalle" />
             </intent-filter>
         </activity>
+
+        <!-- Tiques: la cámara del sistema escribe la foto a resolución completa
+             en files/tiques/ a través de este proveedor. No está exportado: la
+             cámara sólo recibe permiso temporal sobre UNA dirección concreta
+             (grantUriPermissions), y rutas_tiques.xml limita qué carpeta se
+             puede compartir. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.tiques"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/rutas_tiques" />
+        </provider>
     </application>
 
 </manifest>

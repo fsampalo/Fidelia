@@ -63,6 +63,13 @@ interface ApiServicio {
         @Body peticion: PeticionCanje
     ): Canje
 
+    /** Envía un tique leído en el móvil. El servidor decide si suma puntos. */
+    @POST("api/tiques")
+    suspend fun enviarTique(
+        @Header("Authorization") autorizacion: String,
+        @Body peticion: PeticionTique
+    ): RespuestaTique
+
     @GET("api/perfil")
     suspend fun perfil(@Header("Authorization") autorizacion: String): Perfil
 }

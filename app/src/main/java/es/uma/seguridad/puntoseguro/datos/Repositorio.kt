@@ -1,12 +1,14 @@
 package es.uma.seguridad.puntoseguro.datos
 
-import android.graphics.Bitmap
+import android.net.Uri
 import android.util.Log
 import es.uma.seguridad.puntoseguro.modelo.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import retrofit2.HttpException
+import java.io.File
 import java.io.IOException
 /* ==========================================================================
    EL REPOSITORIO
@@ -26,8 +28,18 @@ class Repositorio(
     private val sesion: SesionLocal,
     private val dao: MovimientoDao,
     private val tiques: AlmacenTiques,
-    private val canjeDao: CanjeDao
+    private val canjeDao: CanjeDao,
+    private val lector: LectorTiques
 ) {
+
+    companion object {
+        /**
+         * Porcentaje de lo pagado que se devuelve en puntos (1 punto = 1 céntimo).
+         * Aquí sólo sirve para ENSEÑAR una estimación antes de enviar: quien
+         * decide los puntos de verdad es el servidor.
+         */
+        const val PORCENTAJE_PUNTOS = 5
+    }
 
     /**
      * Inicia sesión contra el backend y guarda el token si todo va bien.
@@ -236,15 +248,129 @@ class Repositorio(
     private fun Canje.aEntidad(propietario: String) =
         CanjeEntidad(codigo, descripcion, puntos, fecha, propietario)
 
-    /** Guarda la foto de un tique en el dispositivo y devuelve el resumen actualizado. */
-    suspend fun guardarTique(foto: Bitmap): ResumenTiques = withContext(Dispatchers.IO) {
-        tiques.guardar(foto)
-        ResumenTiques(tiques.listar().size, tiques.ultimaMiniatura())
+    /* ---------------------------------------------------------------------
+       TIQUES
+       La foto se lee en el móvil (LectorTiques) y lo leído se envía al
+       servidor, que comprueba que el tique no se haya usado y suma el 5 %
+       de lo pagado en puntos.
+       --------------------------------------------------------------------- */
+
+    /** Fichero donde la cámara escribirá la próxima foto, y su dirección para la cámara. */
+    fun nuevaFotoTique(): Pair<File, Uri> = tiques.nuevaFoto()
+
+    /**
+     * La cámara ha terminado. Si no hay foto (se canceló), se borra el fichero
+     * vacío; si la hay, se lee el tique y se guarda lo leído junto a la foto.
+     */
+    suspend fun procesarFotoTique(foto: File, hecha: Boolean): ResumenTiques =
+        withContext(Dispatchers.IO) {
+            if (!hecha || foto.length() == 0L) tiques.borrar(foto)
+            else analizar(foto)
+            resumenTiques()
+        }
+
+    /**
+     * Añade un tique desde la galería: se copia la foto y se lee igual que si
+     * se hubiera hecho con la cámara. Devuelve null si la foto no es válida.
+     */
+    suspend fun importarTique(origen: Uri): ResumenTiques? = withContext(Dispatchers.IO) {
+        val foto = tiques.importar(origen) ?: return@withContext null
+        analizar(foto)
+        resumenTiques()
+    }
+
+    /** Todos los tiques guardados. Los que no se habían analizado se analizan ahora. */
+    suspend fun listarTiques(): List<TiqueVista> = withContext(Dispatchers.IO) {
+        tiques.listar().map { foto ->
+            TiqueVista(tiques.registro(foto) ?: analizar(foto), tiques.miniatura(foto))
+        }
+    }
+
+    suspend fun borrarTique(nombre: String) = withContext(Dispatchers.IO) {
+        tiques.foto(nombre)?.let { tiques.borrar(it) }
+    }
+
+    /**
+     * Envía un tique al servidor. Devuelve el registro actualizado.
+     *
+     * Sólo se envía lo que se ha LEÍDO de la foto: el usuario no puede escribir
+     * ni corregir el total. Si la lectura está mal, se repite la foto.
+     */
+    suspend fun enviarTique(nombre: String): RegistroTique = withContext(Dispatchers.IO) {
+        val foto = tiques.foto(nombre)
+            ?: return@withContext RegistroTique(nombre, EstadoTique.ILEGIBLE, motivo = "La foto ya no existe")
+        val registro = tiques.registro(foto) ?: analizar(foto)
+        if (registro.estado != EstadoTique.PENDIENTE) return@withContext registro
+
+        val token = sesion.obtenerToken()
+            ?: return@withContext registro.copy(motivo = "La sesión ha caducado: vuelve a entrar")
+        val imagen = tiques.fotoParaEnviar(foto)
+            ?: return@withContext registro.copy(motivo = "No se ha podido preparar la foto")
+
+        val actualizado = try {
+            val respuesta = api.enviarTique(
+                "Bearer $token",
+                PeticionTique(
+                    codigo = registro.codigo!!,
+                    cif = registro.cif ?: "",
+                    fecha = registro.fecha!!,
+                    totalCentimos = registro.totalCentimos!!,
+                    foto = imagen
+                )
+            )
+            registro.copy(estado = EstadoTique.ACEPTADO, puntos = respuesta.puntos, motivo = null)
+        } catch (e: HttpException) {
+            val explicacion = mensajeDelServidor(e)
+            when (e.code()) {
+                // Rechazos definitivos: este tique no va a valer nunca
+                409, 422 -> registro.copy(estado = EstadoTique.RECHAZADO, motivo = explicacion)
+                // Rechazos temporales: se puede volver a intentar más tarde
+                429 -> registro.copy(motivo = explicacion ?: "Máximo de tiques por día alcanzado")
+                401 -> registro.copy(motivo = "La sesión ha caducado: vuelve a entrar")
+                else -> registro.copy(motivo = "El servidor no ha podido procesar el tique")
+            }
+        } catch (e: IOException) {
+            registro.copy(motivo = "Sin conexión con el servidor")
+        } catch (e: Exception) {
+            registro.copy(motivo = "No se ha podido enviar el tique")
+        }
+        tiques.guardarRegistro(foto, actualizado)
+        actualizado
     }
 
     /** Cuántos tiques hay guardados y la miniatura del último. */
     suspend fun resumenTiques(): ResumenTiques = withContext(Dispatchers.IO) {
         ResumenTiques(tiques.listar().size, tiques.ultimaMiniatura())
+    }
+
+    /** Lee el tique de la foto y guarda el resultado junto a ella. */
+    private suspend fun analizar(foto: File): RegistroTique {
+        val registro = when (val lectura = lector.leer(foto)) {
+            is LecturaTique.Leido -> RegistroTique(
+                fichero = foto.name,
+                estado = EstadoTique.PENDIENTE,
+                codigo = lectura.codigo,
+                cif = lectura.cif,
+                fecha = lectura.fecha,
+                totalCentimos = lectura.totalCentimos,
+                puntos = lectura.totalCentimos * PORCENTAJE_PUNTOS / 100
+            )
+            is LecturaTique.NoLeido -> RegistroTique(foto.name, EstadoTique.ILEGIBLE, motivo = lectura.motivo)
+        }
+        tiques.guardarRegistro(foto, registro)
+        return registro
+    }
+
+    /**
+     * El texto del campo "error" de la respuesta, si lo hay. Lo escribe nuestro
+     * servidor y no lleva detalles internos, así que se puede mostrar tal cual.
+     */
+    private fun mensajeDelServidor(e: HttpException): String? = try {
+        e.response()?.errorBody()?.string()
+            ?.let { Json { ignoreUnknownKeys = true }.decodeFromString(RespuestaError.serializer(), it).error }
+            ?.takeIf { it.isNotBlank() }
+    } catch (ex: Exception) {
+        null
     }
 
     /**

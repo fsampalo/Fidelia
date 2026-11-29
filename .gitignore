@@ -19,3 +19,8 @@ local.properties
 /.idea/
 __pycache__/
 *.pyc
+
+# Datos de ejecución del backend (tiques recibidos)
+backend/tiques_usados.json
+backend/tiques_usados.json.tmp
+backend/tiques_recibidos/

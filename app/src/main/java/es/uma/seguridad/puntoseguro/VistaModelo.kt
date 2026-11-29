@@ -2,9 +2,11 @@ package es.uma.seguridad.puntoseguro
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import android.graphics.Bitmap
+import android.net.Uri
 import es.uma.seguridad.puntoseguro.datos.Repositorio
 import es.uma.seguridad.puntoseguro.datos.ResumenTiques
+import es.uma.seguridad.puntoseguro.datos.TiqueVista
+import java.io.File
 import es.uma.seguridad.puntoseguro.modelo.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,6 +37,21 @@ class VistaModelo(private val repositorio: Repositorio) : ViewModel() {
 
     private val _tiques = MutableStateFlow(ResumenTiques())
     val tiques: StateFlow<ResumenTiques> = _tiques.asStateFlow()
+
+    /** Lista completa de tiques, para la pantalla «Mis tiques». */
+    private val _listaTiques = MutableStateFlow<List<TiqueVista>?>(null)
+    val listaTiques: StateFlow<List<TiqueVista>?> = _listaTiques.asStateFlow()
+
+    /** true mientras se lee un tique recién fotografiado o se envía uno. */
+    private val _trabajandoTique = MutableStateFlow(false)
+    val trabajandoTique: StateFlow<Boolean> = _trabajandoTique.asStateFlow()
+
+    /** Aviso puntual sobre un tique (p. ej. una foto de la galería no válida). */
+    private val _avisoTique = MutableStateFlow<String?>(null)
+    val avisoTique: StateFlow<String?> = _avisoTique.asStateFlow()
+
+    /** Fichero que la cámara está escribiendo ahora mismo. */
+    private var fotoEnCurso: File? = null
 
     // Puntos y canje
     private val _estadoSaldo = MutableStateFlow<EstadoUi<Int>>(EstadoUi.Reposo)
@@ -97,8 +114,61 @@ class VistaModelo(private val repositorio: Repositorio) : ViewModel() {
         viewModelScope.launch { _tiques.value = repositorio.resumenTiques() }
     }
 
-    fun guardarTique(foto: Bitmap) {
-        viewModelScope.launch { _tiques.value = repositorio.guardarTique(foto) }
+    /** Prepara el fichero de la próxima foto y devuelve la dirección que se le pasa a la cámara. */
+    fun nuevaFotoTique(): Uri {
+        val (fichero, uri) = repositorio.nuevaFotoTique()
+        fotoEnCurso = fichero
+        return uri
+    }
+
+    /** La cámara ha terminado: se lee el tique. */
+    fun fotoTiqueTerminada(hecha: Boolean) {
+        val foto = fotoEnCurso ?: return
+        fotoEnCurso = null
+        viewModelScope.launch {
+            _trabajandoTique.value = true
+            _tiques.value = repositorio.procesarFotoTique(foto, hecha)
+            _listaTiques.value = repositorio.listarTiques()
+            _trabajandoTique.value = false
+        }
+    }
+
+    /** El usuario ha elegido una foto en la galería: se copia y se lee el tique. */
+    fun tiqueDeGaleria(origen: Uri) {
+        viewModelScope.launch {
+            _trabajandoTique.value = true
+            _avisoTique.value = null
+            val resumen = repositorio.importarTique(origen)
+            if (resumen == null) _avisoTique.value = "Esa foto no se puede usar como tique"
+            else _tiques.value = resumen
+            _listaTiques.value = repositorio.listarTiques()
+            _trabajandoTique.value = false
+        }
+    }
+
+    fun cargarListaTiques() {
+        viewModelScope.launch {
+            _listaTiques.value = repositorio.listarTiques()
+            _tiques.value = repositorio.resumenTiques()
+        }
+    }
+
+    fun enviarTique(nombre: String) {
+        viewModelScope.launch {
+            _trabajandoTique.value = true
+            repositorio.enviarTique(nombre)
+            _listaTiques.value = repositorio.listarTiques()
+            _estadoSaldo.value = repositorio.obtenerSaldo()
+            _trabajandoTique.value = false
+        }
+    }
+
+    fun borrarTique(nombre: String) {
+        viewModelScope.launch {
+            repositorio.borrarTique(nombre)
+            _listaTiques.value = repositorio.listarTiques()
+            _tiques.value = repositorio.resumenTiques()
+        }
     }
 
     fun cargarDetalle(id: Int) {
@@ -129,6 +199,8 @@ class VistaModelo(private val repositorio: Repositorio) : ViewModel() {
             _estadoLista.value = EstadoUi.Reposo
             _estadoDetalle.value = EstadoUi.Reposo
             _tiques.value = ResumenTiques()
+            _listaTiques.value = null
+            _avisoTique.value = null
             _estadoSaldo.value = EstadoUi.Reposo
             _estadoCatalogo.value = EstadoUi.Reposo
             _estadoCanjes.value = EstadoUi.Reposo

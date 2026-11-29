@@ -36,7 +36,8 @@ class MainActivity : ComponentActivity() {
             sesion = SesionLocal(applicationContext),
             dao = baseDatos.movimientoDao(),
             tiques = AlmacenTiques(applicationContext),
-            canjeDao = baseDatos.canjeDao()
+            canjeDao = baseDatos.canjeDao(),
+            lector = LectorTiques(applicationContext)
         )
 
         setContent {

@@ -64,4 +64,6 @@ dependencies {
     implementation(libs.kotlinx.serialization)
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.navigation.compose)
+    implementation(libs.mlkit.texto)
+    implementation(libs.mlkit.codigos)
 }

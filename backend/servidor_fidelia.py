@@ -19,6 +19,8 @@ Rutas añadidas (todas exigen la cabecera Authorization: Bearer <token>):
     GET  /api/catalogo    recompensas que se pueden canjear
     GET  /api/canjes      códigos canjeados por el usuario
     POST /api/canjes      canjea una recompensa: {"recompensa": <id>}
+    POST /api/tiques      envía un tique leído en el móvil y suma el 5 % en puntos:
+                          {"codigo", "cif", "fecha", "totalCentimos", "foto"(base64)}
 
 El servidor es quien comprueba el saldo y quien genera el código: la
 aplicación nunca puede fabricarse un código ni decidir cuántos puntos tiene.
@@ -27,6 +29,13 @@ ADVERTENCIA DOCENTE: igual que el backend común, sirve por HTTP sin cifrar y
 guarda todo en memoria. No debe usarse fuera del aula.
 """
 
+import base64
+import binascii
+import datetime
+import hashlib
+import json
+import os
+import re
 import secrets
 import ssl
 import threading
@@ -47,6 +56,95 @@ CATALOGO = [
 CANJES = {usuario: [] for usuario in comun.USUARIOS}
 
 _lock = threading.Lock()
+
+# --- Tiques: puntos por compra -------------------------------------------
+# Se devuelve un 5 % de lo pagado. 1 punto = 1 céntimo (500 pts = 5 €).
+PORCENTAJE_PUNTOS = 5
+# Límites contra el fraude. La app es quien lee el tique, así que el servidor NO
+# puede comprobar que el total sea real: estos topes acotan el daño de una app
+# manipulada (riesgo asumido, apartado 5 del documento de diseño).
+TOTAL_MAXIMO_CENTIMOS = 20000        # 200 € por tique
+TIQUES_MAXIMOS_POR_DIA = 3           # por usuario
+ANTIGUEDAD_MAXIMA_DIAS = 90
+FOTO_MAXIMA_BYTES = 1_500_000
+# Comercios adheridos (CIF). Vacío = se acepta cualquier comercio.
+COMERCIOS_ADHERIDOS = set()
+
+DIRECTORIO = os.path.dirname(os.path.abspath(__file__))
+FICHERO_USADOS = os.path.join(DIRECTORIO, "tiques_usados.json")
+CARPETA_FOTOS = os.path.join(DIRECTORIO, "tiques_recibidos")
+
+TIQUES = {usuario: [] for usuario in comun.USUARIOS}
+
+
+def _cargar_usados():
+    """Las huellas de los tiques ya aceptados sobreviven a un reinicio del servidor."""
+    try:
+        with open(FICHERO_USADOS, encoding="utf-8") as f:
+            return set(json.load(f))
+    except (OSError, ValueError):
+        return set()
+
+
+TIQUES_USADOS = _cargar_usados()
+
+
+def _guardar_usados():
+    temporal = FICHERO_USADOS + ".tmp"
+    with open(temporal, "w", encoding="utf-8") as f:
+        json.dump(sorted(TIQUES_USADOS), f)
+    os.replace(temporal, FICHERO_USADOS)
+
+
+def huella_tique(codigo):
+    """
+    Huella que identifica un tique. Se calcula SOLO con el código de barras,
+    normalizado, y no con el total ni con el CIF leídos: si dos fotos del mismo
+    tique leyeran un total distinto, una huella que lo incluyera dejaría pasar
+    el tique dos veces. Ante la duda, el error va hacia el lado seguro.
+    """
+    normalizado = re.sub(r"[^A-Z0-9]", "", codigo.upper())
+    return hashlib.sha256(normalizado.encode()).hexdigest()
+
+
+def validar_tique(cuerpo, hoy):
+    """Devuelve (datos, None) si el tique es válido o (None, motivo) si no."""
+    codigo = cuerpo.get("codigo")
+    cif = cuerpo.get("cif") or ""
+    fecha = cuerpo.get("fecha")
+    total = cuerpo.get("totalCentimos")
+
+    if not isinstance(codigo, str) or len(re.sub(r"[^A-Za-z0-9]", "", codigo)) < 8 or len(codigo) > 64:
+        return None, "El tique no tiene un código de barras válido"
+    if not isinstance(cif, str) or len(cif) > 16:
+        return None, "CIF no válido"
+    if COMERCIOS_ADHERIDOS and cif.upper() not in COMERCIOS_ADHERIDOS:
+        return None, "Este comercio no está adherido a Fidelia"
+    if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
+        return None, "Total no válido"
+    if total > TOTAL_MAXIMO_CENTIMOS:
+        return None, "El total supera el máximo admitido por tique"
+    try:
+        dia = datetime.date.fromisoformat(fecha)
+    except (TypeError, ValueError):
+        return None, "Fecha no válida"
+    if dia > hoy:
+        return None, "La fecha del tique es futura"
+    if (hoy - dia).days > ANTIGUEDAD_MAXIMA_DIAS:
+        return None, "El tique tiene más de %d días" % ANTIGUEDAD_MAXIMA_DIAS
+
+    foto_b64 = cuerpo.get("foto")
+    if not isinstance(foto_b64, str):
+        return None, "Falta la foto del tique"
+    try:
+        foto = base64.b64decode(foto_b64, validate=True)
+    except (ValueError, binascii.Error):
+        return None, "Foto no válida"
+    if len(foto) > FOTO_MAXIMA_BYTES or not foto.startswith(b"\xff\xd8"):
+        return None, "Foto no válida"
+
+    return {"codigo": codigo, "cif": cif.upper(), "fecha": dia.isoformat(),
+            "total": total, "foto": foto}, None
 
 
 def generar_codigo():
@@ -101,7 +199,67 @@ class ManejadorFidelia(comun.Manejador):
                 CANJES.setdefault(usuario, []).insert(0, canje)
             return self._responder(201, canje)
 
+        if ruta == "/api/tiques":
+            return self._recibir_tique()
+
         return super().do_POST()
+
+    def _recibir_tique(self):
+        usuario = self._usuario_autenticado()
+        if usuario is None:
+            return self._responder(401, {"error": "Token ausente o no válido"})
+
+        # La foto va en base64 dentro del JSON: se limita el tamaño ANTES de leer
+        try:
+            largo = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            largo = 0
+        if largo <= 0 or largo > FOTO_MAXIMA_BYTES * 4 // 3 + 4096:
+            self.close_connection = True
+            return self._responder(413, {"error": "Petición demasiado grande"})
+        try:
+            cuerpo = json.loads(self.rfile.read(largo).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            cuerpo = None
+        if not isinstance(cuerpo, dict):
+            return self._responder(400, {"error": "Cuerpo no válido"})
+
+        hoy = datetime.date.today()
+        datos, motivo = validar_tique(cuerpo, hoy)
+        if datos is None:
+            return self._responder(422, {"error": motivo})
+
+        huella = huella_tique(datos["codigo"])
+        puntos = datos["total"] * PORCENTAJE_PUNTOS // 100
+
+        # Comprobar y apuntar dentro del mismo bloqueo: si dos peticiones con el
+        # mismo tique llegan a la vez, sólo una puede pasar.
+        with _lock:
+            if huella in TIQUES_USADOS:
+                return self._responder(409, {"error": "Este tique ya se ha usado"})
+            de_hoy = [t for t in TIQUES.get(usuario, []) if t["recibido"] == hoy.isoformat()]
+            if len(de_hoy) >= TIQUES_MAXIMOS_POR_DIA:
+                return self._responder(429, {"error": "Has alcanzado el máximo de tiques por día"})
+
+            TIQUES_USADOS.add(huella)
+            _guardar_usados()
+            SALDOS[usuario] = SALDOS.get(usuario, 0) + puntos
+            registro = {
+                "fecha": datos["fecha"],
+                "cif": datos["cif"],
+                "totalCentimos": datos["total"],
+                "puntos": puntos,
+                "recibido": hoy.isoformat(),
+            }
+            TIQUES.setdefault(usuario, []).insert(0, registro)
+            saldo = SALDOS[usuario]
+
+        # La foto se guarda como prueba, por si hay que revisar el tique a mano
+        os.makedirs(CARPETA_FOTOS, exist_ok=True)
+        with open(os.path.join(CARPETA_FOTOS, "%s.jpg" % huella[:32]), "wb") as f:
+            f.write(datos["foto"])
+
+        return self._responder(201, {"puntos": puntos, "saldo": saldo})
 
 
 if __name__ == "__main__":
@@ -117,7 +275,7 @@ if __name__ == "__main__":
         esquema = "http"
 
     print("Backend de Fidelia escuchando en %s://0.0.0.0:%d" % (esquema, comun.PUERTO))
-    print("Amplía el backend común con /api/saldo, /api/catalogo y /api/canjes.")
+    print("Amplía el backend común con /api/saldo, /api/catalogo, /api/canjes y /api/tiques.")
     if esquema == "http":
         print("MODO SIN CIFRAR: es el punto de partida de la práctica P3.2.")
     else:
