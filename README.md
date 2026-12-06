@@ -48,7 +48,7 @@ Los tres tiques de prueba están en [`imgs/`](imgs/): `ticket1.jpeg` (Comic Stor
 
 Lo necesario: Android Studio, Python 3 y **Git Bash** (viene con Git para Windows; trae `openssl`). En el repositorio **no hay ninguna clave privada ni contraseña** (lo exige la práctica): cada uno genera las suyas en el paso 2.
 
-1. **Abrir el proyecto.** `git clone`, y en Android Studio **File → Open** sobre la carpeta raíz. Esperar a que termine la sincronización de Gradle (descarga ML Kit).
+1. **Abrir el proyecto.** `git clone` **en una ruta sin acentos, tildes ni caracteres no ASCII** (por ejemplo `C:\Dev\Fidelia`, y **no** algo como `Escritorio\Seguridad en Entornos Móviles\...`): en Windows, Gradle falla al sincronizar si la ruta del proyecto los contiene (`Your project path contains non-ASCII characters`). Luego, en Android Studio **File → Open** sobre la carpeta raíz. Esperar a que termine la sincronización de Gradle (descarga ML Kit).
 
 2. **Generar los certificados del backend** y llevarlos a la app. En **Git Bash**:
    ```bash
@@ -69,7 +69,19 @@ Lo necesario: Android Studio, Python 3 y **Git Bash** (viene con Git para Window
 
 6. **Entrar** con `ana` / `Practica2024` (también `luis` / `Practica2024` y `admin` / `Administrador`). Para la huella del emulador: `adb -e emu finger touch 1`.
 
-7. **Probar los tiques**: arrastrar las fotos de `imgs/` encima del emulador (quedan en *Download*), pulsar **«Subir tique desde la galería»**, ir a **Mis tiques** y **Enviar**. Resultado esperado con `ana` (1500 pts): `ticket1` **+25**, `ticket2` **+53**, `ticket3_editada` **«No se pudo leer: el total no cuadra con la suma de los artículos»**. Enviar dos veces el mismo tique: **«Este tique ya se ha usado»**.
+7. **Probar los tiques.** Primero hay que meter las fotos de `imgs/` en el emulador. Arrastrarlas sobre la ventana a veces no funciona y el selector de fotos no las ve; lo fiable es `adb` (PowerShell, con el emulador arrancado y desde la raíz del proyecto):
+   ```powershell
+   adb push imgs\ticket1.jpeg /sdcard/Pictures/
+   adb push imgs\ticket2.jpeg /sdcard/Pictures/
+   adb push imgs\ticket3_editada.jpeg /sdcard/Pictures/
+   ```
+   Y avisar a Android de que hay fotos nuevas para que el selector las muestre:
+   ```powershell
+   adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/ticket1.jpeg
+   adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/ticket2.jpeg
+   adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/ticket3_editada.jpeg
+   ```
+   Si el selector sigue vacío, `adb reboot` fuerza un reescaneo completo. Después, en la app: **«Subir tique desde la galería»**, elegir la foto, ir a **Mis tiques** y **Enviar**. Resultado esperado con `ana` (1500 pts): `ticket1` **+25**, `ticket2` **+53**, `ticket3_editada` **«No se pudo leer: el total no cuadra con la suma de los artículos»**. Enviar dos veces el mismo tique: **«Este tique ya se ha usado»**.
 
 La variante de **publicación** no confía en la autoridad de laboratorio (sólo en las del sistema) y necesita la clave de firma del grupo, que no está en el repositorio: el APK firmado y las claves del backend con las que funciona van en el paquete de entrega, con su [nota de puesta en marcha](docs/puesta_en_marcha.md).
 
