@@ -38,14 +38,14 @@ Desde la versión del Bloque III también **suma puntos por tiques de compra**: 
 | Atacante de red (wifi compartida, proxy) | Sí | TLS obligatorio y anclaje de clave pública (apartado 3) |
 | Usuario con privilegios totales en su propio terminal | En parte | No podemos impedirle nada; la biometría impide que use la clave de sesión sin la persona y una medida de resiliencia lo *registra* (apartado 4.4). Ver apartado 5 |
 | Analista que decompila el artefacto | Sí, como coste | R8 encarece el análisis; no oculta cadenas ni la superficie (apartado 4.3) |
-| Otro cliente legítimo con su propia cuenta | **No desde la aplicación** | Es un fallo de autorización del servidor; ninguna medida del cliente lo arregla (apartado 5) |
+| Otro cliente legítimo con su propia cuenta | Sí | La autorización se comprueba en el servidor (`servidor_fidelia.py`): cada usuario sólo ve sus movimientos y sólo el rol administrador lista cuentas (apartados 1.5 y 3.5) |
 
 ### 1.4 Escenarios concretos
 
 1. **Alguien se lleva el móvil.** Abre Fidelia: la sesión guardada pide la huella y, sin ella, no se compone ninguna pantalla con datos. Si extrae los ficheros, el token está cifrado con una clave que no sale del almacén y que exige autenticación; los códigos, cifrados con otra clave del almacén.
 2. **Alguien en la misma wifi.** No hay tráfico en claro (la plataforma lo bloquea antes de abrir el socket) y un proxy con su autoridad instalada en el terminal falla con `Pin verification failed`.
 3. **Un enlace preparado** `fidelia://detalle/…` abre la aplicación, pero siempre pasa por la puerta biométrica y el argumento sólo se acepta si es un entero.
-4. **Otro cliente** que cambia el identificador de `/api/elementos/{id}` sigue obteniendo datos ajenos: riesgo del servidor, declarado en el apartado 5.
+4. **Otro cliente** que cambia el identificador de `/api/elementos/{id}` recibe `404`: `servidor_fidelia.py` sólo busca entre los movimientos del titular del token (apartado 1.5).
 5. **Alguien que quiere puntos gratis** reenvía el mismo tique, o uno de internet, o modifica la aplicación para mandar un total inventado. Lo frenan el servidor (huella única del tique, topes) y el apartado 5 dice hasta dónde.
 
 ### 1.5 Quién puede escribir qué, y dónde se comprueba
@@ -58,6 +58,8 @@ La aplicación escribe en el servidor en dos rutas propias. **Todas las comproba
 | `POST /api/tiques` | Ídem | Tamaño de la petición antes de leerla (≤ ~2 MB); código del tique (≥ 8 caracteres), fecha (no futura, ≤ 90 días), total (entero, > 0, ≤ 200 €), foto (JPEG válido, ≤ 1,5 MB); **huella SHA-256 del código, global y persistente** (`estado_fidelia.json`, junto con saldos, canjes y movimientos, para que sigan cuadrando tras un reinicio): un tique sólo puntúa una vez en todo el sistema; máximo 3 tiques por usuario y día. Comprobar y anotar la huella va dentro del mismo bloqueo |
 
 Lo que el servidor **no** puede comprobar es que el total leído sea real: lo lee la aplicación. Ver R17.
+
+**Quién puede leer qué.** Las lecturas también se comprueban en el servidor, no en la pantalla. `GET /api/saldo`, `/api/canjes` y `/api/elementos` devuelven sólo lo del titular del token; `GET /api/elementos/{id}` sólo encuentra movimientos propios (uno ajeno responde `404`, igual que uno inexistente); `GET /api/admin/usuarios` exige rol administrador (`403` en otro caso). `servidor_fidelia.py` reemplaza para ello la autenticación del común: el token es aleatorio (`secrets`, 256 bits) y caduca, en lugar de `base64(usuario:hora)`, y el login responde lo mismo exista o no el usuario, comparando la contraseña en tiempo constante. Las sesiones viven en memoria: reiniciar el servidor las cierra.
 
 **Disponibilidad del backend.** En la versión anterior el saludo TLS se hacía al aceptar la conexión, en el hilo principal: dos conexiones abiertas que no saludaban (un escaneo de puertos basta) dejaban el servidor sin responder a nadie. Ahora el saludo se hace en el hilo de cada conexión (`do_handshake_on_connect=False`) y cada conexión tiene un tiempo máximo de 15 s. Comprobado: con siete conexiones mudas abiertas sigue respondiendo.
 
@@ -181,10 +183,10 @@ El backend se sirve por HTTPS en el puerto 8443 con una hoja firmada por una aut
 | Aspecto | Antes de P3.2 | Después de P3.2 | Qué sigue sin proteger |
 |---|---|---|---|
 | Credenciales en tránsito | Visibles en el proxy | Cifradas y ancladas | Visibles si se modifica la app o se instrumenta el proceso |
-| Token de sesión | Visible en cada petición | Cifrado en el canal | El token es `base64(usuario:marca_de_tiempo)`: predecible y fabricable sin interceptar nada (problema del servidor) |
+| Token de sesión | Visible en cada petición | Cifrado en el canal | Nada: `servidor_fidelia.py` reemplaza el token predecible del común por uno aleatorio de 256 bits con caducidad |
 | Códigos canjeables y saldo | Visibles en las respuestas | Cifrados en el canal | En claro en memoria y en pantalla |
 | Metadatos de la conexión | Visibles | Visibles | Destino, momentos y tamaños de cada petición (análisis de tráfico) |
-| Autorización del servidor | Sin comprobar la propiedad | **Igual** | `/api/elementos/{id}` devuelve el movimiento de otro usuario con cualquier token válido |
+| Autorización del servidor | Sin comprobar la propiedad | **Corregida en `servidor_fidelia.py`** | `/api/elementos/{id}` sólo devuelve movimientos del propio usuario; `/api/admin/usuarios` exige rol administrador |
 | Cabeceras del servidor | `Access-Control-Allow-Origin: *`, `Server` con versión de Python | **Igual** | Cualquier web puede llamar a la API desde el navegador; se anuncia el software del servidor |
 
 ---
@@ -291,8 +293,8 @@ Ninguna dependencia de publicidad ni identidad del dispositivo. **Sí hay teleme
 
 | # | Riesgo | Por qué se asume | Quién podría explotarlo |
 |---|---|---|---|
-| R1 | **Autorización del servidor**: `/api/elementos/{id}` devuelve movimientos de otros usuarios con cualquier token válido, y el enlace profundo es una forma cómoda de pedirlos. Desde que los tiques aceptados aparecen como movimientos, lo que se filtra es el total, el CIF del comercio y la fecha de las compras ajenas | Vive en el servidor común, que no es objeto de la asignatura; ningún control del cliente lo arregla | Cualquier cliente con cuenta |
-| R2 | **Token predecible**: `base64(usuario:marca_de_tiempo)` se fabrica sin interceptar nada | Igual que R1: es del servidor. HTTPS no lo cambia | Cualquiera que conozca un nombre de usuario |
+| R1 | ~~**Autorización del servidor**: `/api/elementos/{id}` devolvía movimientos de otros usuarios con cualquier token válido~~ | **Resuelto en `servidor_fidelia.py`**: `/api/elementos/{id}` sólo busca entre los movimientos del titular del token (un movimiento ajeno responde `404`) y `/api/admin/usuarios` exige rol administrador (`403`). `POST /api/elementos` está desactivado. Ver apartados 1.5 y 3.5 | — |
+| R2 | ~~**Token predecible**: `base64(usuario:marca_de_tiempo)` se fabricaba sin interceptar nada, y los mensajes de login delataban qué cuentas existían~~ | **Resuelto en `servidor_fidelia.py`**: token aleatorio de 256 bits (`secrets`) con caducidad de 8 h, válido sólo si lo emitió el servidor; login con la misma respuesta (`401`) exista o no el usuario y contraseña comparada en tiempo constante | — |
 | R3 | `Access-Control-Allow-Origin: *` y cabecera `Server` con la versión de Python | Del servidor común | Una página web que el usuario visite; reconocimiento |
 | R4 | **Historial de movimientos y fotos de tiques sin cifrar** en el dispositivo | No permiten gastar nada y cifrar la base de datos entera o los ficheros queda fuera del alcance. Excluidos de copias y transferencias, borrados al cerrar sesión | Quien extraiga los ficheros con privilegios |
 | R5 | **Clave de canjes sin autenticación**: con el terminal encendido y control del proceso, se pueden descifrar los códigos | Una huella por consulta haría la aplicación inusable. Protege el fichero en reposo, no el proceso | Usuario con privilegios totales, instrumentación |

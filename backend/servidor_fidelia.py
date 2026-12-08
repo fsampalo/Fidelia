@@ -2,10 +2,20 @@
 """
 Backend de Fidelia (grupo C): amplía el backend común de la asignatura.
 
-NO modifica servidor.py: lo importa y añade las rutas propias del dominio
-(saldo de puntos, catálogo de recompensas y canje de códigos). Todas las rutas
-del backend común siguen funcionando igual, con los mismos usuarios, datos y
-debilidades intencionadas.
+NO modifica servidor.py: lo importa, añade las rutas propias del dominio
+(saldo de puntos, catálogo de recompensas, canje de códigos y tiques) y
+SUSTITUYE la parte de autenticación y autorización del común, que tiene
+debilidades intencionadas:
+
+    - Token: aleatorio (secrets, 256 bits) y con caducidad, en lugar de
+      base64(usuario:hora). Sólo valen los tokens emitidos aquí.
+    - POST /api/login: misma respuesta (401) para usuario inexistente y para
+      contraseña incorrecta, comparada en tiempo constante (sin enumeración).
+    - GET /api/admin/usuarios: exige rol «administrador» (403 si no).
+    - GET /api/elementos/{id}: sólo devuelve movimientos del propio usuario
+      (404 si es ajeno, igual que si no existe).
+    - POST /api/elementos: desactivado. Los movimientos sólo los crea el
+      servidor al aceptar un tique; el cliente no puede escribirlos.
 
     python servidor_fidelia.py            # escucha en 0.0.0.0:8080
     PUERTO=9000 python servidor_fidelia.py
@@ -25,14 +35,16 @@ Rutas añadidas (todas exigen la cabecera Authorization: Bearer <token>):
 El servidor es quien comprueba el saldo y quien genera el código: la
 aplicación nunca puede fabricarse un código ni decidir cuántos puntos tiene.
 
-ADVERTENCIA DOCENTE: igual que el backend común, sirve por HTTP sin cifrar y
-guarda todo en memoria. No debe usarse fuera del aula.
+ADVERTENCIA DOCENTE: las contraseñas siguen en claro en servidor.py y las
+sesiones viven en memoria (al reiniciar hay que volver a entrar). No debe
+usarse fuera del aula.
 """
 
 import base64
 import binascii
 import datetime
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -57,12 +69,56 @@ CANJES = {usuario: [] for usuario in comun.USUARIOS}
 
 # Historial de movimientos vacío POR AHORA: los elementos de ejemplo del
 # backend común ("contraseña del router", "cuenta bancaria"...) no tienen nada
-# que ver con Fidelia. Se vacían aquí, sin tocar servidor.py. Las rutas
-# /api/elementos siguen existiendo igual (y con su mismo fallo de autorización).
+# que ver con Fidelia. Se vacían aquí, sin tocar servidor.py.
 for _usuario in comun.ELEMENTOS:
     comun.ELEMENTOS[_usuario] = []
 
 _lock = threading.Lock()
+
+# --- Sesiones propias ------------------------------------------------------
+# Sustituyen a comun.SESIONES, cuyo token es base64(usuario:hora): quien sepa
+# un nombre de usuario y la hora aproximada de su acceso podía fabricarlo.
+# Aquí el token es aleatorio y caduca. Viven en memoria: reiniciar el
+# servidor cierra todas las sesiones.
+DURACION_SESION_SEGUNDOS = 8 * 3600
+SESIONES = {}            # token -> (usuario, caduca_en)
+_lock_sesiones = threading.Lock()
+
+
+def crear_sesion(usuario):
+    token = secrets.token_urlsafe(32)
+    with _lock_sesiones:
+        ahora = time.time()
+        # Limpieza de las caducadas para que el diccionario no crezca sin fin
+        for t in [t for t, (_, caduca) in SESIONES.items() if caduca <= ahora]:
+            del SESIONES[t]
+        SESIONES[token] = (usuario, ahora + DURACION_SESION_SEGUNDOS)
+    return token
+
+
+def usuario_de_sesion(token):
+    with _lock_sesiones:
+        sesion = SESIONES.get(token)
+        if sesion is None:
+            return None
+        usuario, caduca = sesion
+        if caduca <= time.time():
+            del SESIONES[token]
+            return None
+        return usuario
+
+
+# Contraseña con la que se compara cuando el usuario no existe, para que la
+# respuesta tarde lo mismo y no delate qué cuentas existen.
+_CLAVE_FICTICIA = secrets.token_urlsafe(16)
+
+
+def credenciales_validas(usuario, clave):
+    datos = comun.USUARIOS.get(usuario)
+    esperada = datos["clave"] if datos else _CLAVE_FICTICIA
+    iguales = hmac.compare_digest(clave.encode("utf-8"), esperada.encode("utf-8"))
+    return datos is not None and iguales
+
 
 # --- Tiques: puntos por compra -------------------------------------------
 # Se devuelve un 5 % de lo pagado. 1 punto = 1 céntimo (500 pts = 5 €).
@@ -190,8 +246,55 @@ class ManejadorFidelia(comun.Manejador):
     server_version = "Fidelia/1.0"
     timeout = 15   # segundos maximos esperando a un cliente lento o mudo
 
+    def _usuario_autenticado(self):
+        """Sustituye la del común: sólo valen los tokens emitidos por crear_sesion."""
+        cabecera = self.headers.get("Authorization", "")
+        if not cabecera.startswith("Bearer "):
+            return None
+        return usuario_de_sesion(cabecera[7:].strip())
+
+    def _login(self):
+        cuerpo = self._cuerpo()
+        usuario = cuerpo.get("usuario") if isinstance(cuerpo, dict) else None
+        clave = cuerpo.get("clave") if isinstance(cuerpo, dict) else None
+        if not isinstance(usuario, str) or not isinstance(clave, str):
+            return self._responder(401, {"error": "Usuario o contraseña incorrectos"})
+        usuario = usuario.strip().lower()
+        if not credenciales_validas(usuario, clave):
+            # Mismo código y mismo mensaje exista o no el usuario
+            return self._responder(401, {"error": "Usuario o contraseña incorrectos"})
+        datos = comun.USUARIOS[usuario]
+        return self._responder(200, {
+            "token": crear_sesion(usuario),
+            "usuario": usuario,
+            "nombre": datos["nombre"],
+            "rol": datos["rol"],
+        })
+
     def do_GET(self):
         ruta = self.path.split("?")[0]
+
+        if ruta == "/api/admin/usuarios":
+            usuario = self._usuario_autenticado()
+            if usuario is None:
+                return self._responder(401, {"error": "Token ausente o no válido"})
+            if comun.USUARIOS[usuario]["rol"] != "administrador":
+                return self._responder(403, {"error": "Acceso restringido a administradores"})
+            return super().do_GET()
+
+        m = re.match(r"^/api/elementos/(\d+)$", ruta)
+        if m:
+            usuario = self._usuario_autenticado()
+            if usuario is None:
+                return self._responder(401, {"error": "Token ausente o no válido"})
+            idn = int(m.group(1))
+            # Sólo se busca entre los movimientos del propio usuario. Un
+            # movimiento ajeno responde igual que uno inexistente, para no
+            # revelar qué identificadores existen.
+            for e in comun.ELEMENTOS.get(usuario, []):
+                if e["id"] == idn:
+                    return self._responder(200, e)
+            return self._responder(404, {"error": "No encontrado"})
 
         if ruta in ("/api/saldo", "/api/catalogo", "/api/canjes"):
             usuario = self._usuario_autenticado()
@@ -208,6 +311,15 @@ class ManejadorFidelia(comun.Manejador):
 
     def do_POST(self):
         ruta = self.path.split("?")[0]
+
+        if ruta == "/api/login":
+            return self._login()
+
+        if ruta == "/api/elementos":
+            # El historial de movimientos sólo lo escribe el servidor (tiques
+            # aceptados). Permitir que el cliente cree movimientos dejaría
+            # meter entradas falsas en el historial.
+            return self._responder(404, {"error": "Ruta no encontrada", "ruta": ruta})
 
         if ruta == "/api/canjes":
             usuario = self._usuario_autenticado()
@@ -329,6 +441,9 @@ if __name__ == "__main__":
 
     print("Backend de Fidelia escuchando en %s://0.0.0.0:%d" % (esquema, comun.PUERTO))
     print("Amplía el backend común con /api/saldo, /api/catalogo, /api/canjes y /api/tiques.")
+    print("Sesiones con token aleatorio (caducan en %d h); admin/usuarios sólo para administradores;"
+          % (DURACION_SESION_SEGUNDOS // 3600))
+    print("cada usuario sólo ve sus propios movimientos.")
     if esquema == "http":
         print("MODO SIN CIFRAR: es el punto de partida de la práctica P3.2.")
     else:

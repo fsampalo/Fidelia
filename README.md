@@ -100,8 +100,8 @@ Versiones usadas: Kotlin 2.2.10, AGP 9.4.1, KSP 2.2.10-2.0.2, ML Kit text-recogn
 
 En `backend/` hay dos ficheros:
 
-- `servidor.py`: el backend común de la asignatura, **sin modificar**. Tiene debilidades intencionadas (contraseñas en claro, tokens predecibles, sin comprobación de propietario), que son material de estudio para los Bloques III y IV.
-- `servidor_fidelia.py`: **amplía** el común sin tocarlo y añade `GET /api/saldo`, `GET /api/catalogo`, `GET /api/canjes`, `POST /api/canjes` y `POST /api/tiques`. El servidor decide siempre: comprueba el saldo antes de canjear, genera los códigos y, en los tiques, aplica una huella de un solo uso por tique (global), un máximo de 200 € por tique y 3 tiques por usuario y día. Vacía el historial de ejemplo del común: en él aparecen los tiques aceptados. Guarda saldos, canjes, tiques usados y movimientos en `estado_fidelia.json` (fuera de git; para empezar de cero, borrarlo y reiniciar).
+- `servidor.py`: el backend común de la asignatura, **sin modificar**. Contiene debilidades intencionadas (contraseñas en claro, token `base64(usuario:hora)`, `/api/elementos/{id}` sin comprobar propietario, `/api/admin/usuarios` sin comprobar rol y mensajes de login que distinguen «usuario inexistente» de «contraseña incorrecta»). **No se usa suelto**: Fidelia arranca siempre `servidor_fidelia.py`, que lo importa y corrige esas debilidades sin tocar el fichero.
+- `servidor_fidelia.py`: **amplía** el común sin tocarlo y añade `GET /api/saldo`, `GET /api/catalogo`, `GET /api/canjes`, `POST /api/canjes` y `POST /api/tiques`. El servidor decide siempre: comprueba el saldo antes de canjear, genera los códigos y, en los tiques, aplica una huella de un solo uso por tique (global), un máximo de 200 € por tique y 3 tiques por usuario y día. Vacía el historial de ejemplo del común: en él aparecen los tiques aceptados. Guarda saldos, canjes, tiques usados y movimientos en `estado_fidelia.json` (fuera de git; para empezar de cero, borrarlo y reiniciar). **Sustituye además la autenticación y autorización del común**: token aleatorio de 256 bits con caducidad (8 h), login con la misma respuesta exista o no el usuario, `/api/admin/usuarios` sólo para el rol administrador, `/api/elementos/{id}` sólo para los movimientos propios y `POST /api/elementos` desactivado (los movimientos sólo los crea el servidor al aceptar un tique). Las sesiones viven en memoria: al reiniciar el servidor hay que volver a entrar.
 
 Los usuarios y contraseñas son de prueba. No debe usarse fuera del aula.
 
@@ -131,11 +131,11 @@ Columna de protección completada en P3.1 (dato en reposo) y ampliada en P3.2 y 
 |---|---|---|---|---|
 | Token de sesión | `shared_prefs/sesion.xml` | Cifrado AES-256-GCM con `clave_sesion` del almacén, que exige huella y se invalida con una huella nueva | Ladrón con el terminal; extracción del fichero; incluso privilegios totales sin la persona | En memoria mientras la sesión está abierta; el nombre del fichero y del campo siguen visibles |
 | Token de sesión | logcat | Retirado el `Log.d` del objeto; interceptor sólo en depuración y en `BASIC` | Quien lee el registro (adb, informes de errores) | — |
-| Token de sesión | Tráfico | HTTPS con anclaje | Atacante de red | Es predecible (`base64(usuario:hora)`): problema del servidor |
+| Token de sesión | Tráfico | HTTPS con anclaje | Atacante de red | Aleatorio de 256 bits y con caducidad: `servidor_fidelia.py` reemplaza el token predecible del común |
 | Usuario y contraseña | Tráfico y logcat | HTTPS con anclaje; sin cuerpos en el registro | Atacante de red; quien lee el registro | Visibles con instrumentación del proceso |
 | Nombre de usuario | `sesion.xml` y columna `propietario` | Cifrado dentro del paquete de sesión; en la base de datos, en claro | Extracción de `sesion.xml` | Columna `propietario` legible en la base de datos |
 | Historial de movimientos | `databases/appbase.db` | Excluido de copia en la nube y transferencia; borrado al cerrar sesión | Copias de seguridad | **Sin cifrar** en el dispositivo (riesgo asumido R4) |
-| Historial de movimientos | Tráfico | HTTPS con anclaje | Atacante de red | El servidor entrega movimientos ajenos (R1) |
+| Historial de movimientos | Tráfico | HTTPS con anclaje | Atacante de red | El servidor sólo entrega los movimientos del titular del token (R1, corregido) |
 | Saldo de puntos | Tráfico | HTTPS con anclaje | Atacante de red | En pantalla |
 | Códigos canjeables | Tabla `canjes` de `appbase.db` | Columna `codigoCifrado` con AES-256-GCM y `clave_canjes`; excluida de copias; `FLAG_SECURE` en la pantalla de canjes | Extracción del fichero y copias; vista de recientes y capturas | La clave no exige huella: con control del proceso se descifran (R5) |
 | Códigos canjeables | Tráfico | HTTPS con anclaje | Atacante de red | — |
