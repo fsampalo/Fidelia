@@ -89,6 +89,7 @@ Versiones usadas: Kotlin 2.2.10, AGP 9.4.1, KSP 2.2.10-2.0.2, ML Kit text-recogn
 
 ### Si algo no funciona (emulador)
 
+- **`SDK location not found` al dar a Run o al sincronizar**: falta `local.properties`, que está en `.gitignore` y por eso no viene en el clon (Android Studio suele regenerarlo, pero a veces no). Crearlo en la raíz del proyecto apuntando a tu SDK. En PowerShell: `$sdk = "$env:LOCALAPPDATA\Android\Sdk" -replace '\\','/'; "sdk.dir=$sdk" | Set-Content C:\Dev\Fidelia\local.properties -Encoding ascii` (si tu SDK está en otra ruta, pon la tuya; la ves en File → Settings → Languages & Frameworks → Android SDK). Luego **File → Sync Project with Gradle Files**. No se sube: está ignorado.
 - **`Failed to connect to /10.0.2.2:8081`**: al emulador le quedó el proxy de mitmproxy de la P3.2. `adb shell settings put global http_proxy :0`
 - **`SocketTimeoutException` hacia `10.0.2.2:8443` con el backend arrancado** (Android 17): falta el permiso de red local. Concederlo en el diálogo o con `adb shell pm grant es.uma.seguridad.puntoseguro android.permission.ACCESS_LOCAL_NETWORK`. Se pierde al desinstalar.
 - **`Pin verification failed`**: los certificados del backend no son los anclados en la app. Repetir el paso 2 y recompilar.
