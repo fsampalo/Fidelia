@@ -67,6 +67,8 @@ Lo que el servidor **no** puede comprobar es que el total leído sea real: lo le
 
 ## 2. Datos en reposo (P3.1)
 
+**Trabajo realizado en P3.1.** Se partió del inventario de datos sensibles del cierre del Bloque II (documento de alcance) y se cifró lo que podía gastarse o suplantar: el token de sesión y los códigos canjeables, con AES-256-GCM y claves del almacén del sistema (`Cripto.kt`). Se añadió la puerta biométrica (`PuertaBiometrica.kt`), se migró la base de datos destruyendo los códigos en claro de la versión anterior, y se retiraron los registros sensibles del arranque. Este apartado documenta el resultado.
+
 ### 2.1 Qué se cifra, con qué clave y bajo qué condiciones
 
 Toda la criptografía está en `datos/Cripto.kt`. El material de las claves **no aparece en el código**: la aplicación pide al almacén del sistema (`AndroidKeyStore`) que genere la clave y recibe una referencia. Hay dos claves, con condiciones distintas porque protegen datos con necesidades distintas.
@@ -132,6 +134,8 @@ Estados de la sesión (`SesionLocal.Estado`):
 
 ## 3. Datos en tránsito (P3.2)
 
+**Trabajo realizado en P3.2.** Se pasó todo el tráfico a HTTPS obligatorio y se añadió el anclaje de clave pública con pin de recambio y caducidad (`network_security_config.xml`), dejando las excepciones de laboratorio sólo en la variante de depuración. Se montó el backend en modo TLS, se generó la autoridad de laboratorio y los certificados, y se escribió el procedimiento de rotación. Este apartado documenta el resultado.
+
 ### 3.1 Política de red declarada
 
 Fichero `app/src/main/res/xml/network_security_config.xml` (publicación), declarado en el manifiesto con `android:networkSecurityConfig`. La variante de depuración lo sustituye por `app/src/debug/res/xml/network_security_config.xml`, idéntico más el bloque `debug-overrides`. El atributo `usesCleartextTraffic="true"` del Bloque II **se ha retirado** (no puesto a `false`): con una configuración de red declarada se ignoraría, y dos fuentes de la misma política, una inerte, es un control que parece estar y no está.
@@ -187,11 +191,13 @@ El backend se sirve por HTTPS en el puerto 8443 con una hoja firmada por una aut
 | Códigos canjeables y saldo | Visibles en las respuestas | Cifrados en el canal | En claro en memoria y en pantalla |
 | Metadatos de la conexión | Visibles | Visibles | Destino, momentos y tamaños de cada petición (análisis de tráfico) |
 | Autorización del servidor | Sin comprobar la propiedad | **Corregida en `servidor_fidelia.py`** | `/api/elementos/{id}` sólo devuelve movimientos del propio usuario; `/api/admin/usuarios` exige rol administrador |
-| Cabeceras del servidor | `Access-Control-Allow-Origin: *`, `Server` con versión de Python | **Igual** | Cualquier web puede llamar a la API desde el navegador; se anuncia el software del servidor |
+| Cabeceras del servidor | `Access-Control-Allow-Origin: *`, `Server` con versión de Python | **Corregido en `servidor_fidelia.py`** (R3) | Se retira el CORS abierto y se oculta la versión del servidor |
 
 ---
 
 ## 4. Superficie y endurecimiento (P3.3)
+
+**Trabajo realizado en P3.3.** Se auditó el manifiesto fusionado del artefacto, se retiró el permiso de cámara sobrante de la fase anterior y se desactivaron las copias de seguridad; se cerraron las cinco fugas (recientes, registros, copias, portapapeles, notificaciones), se activó R8 para toda la aplicación con sus reglas, se eligió y midió una medida de resiliencia, se inventariaron las dependencias y se firmó con la clave del grupo. Este apartado documenta el resultado, con su lista de verificación.
 
 ### 4.1 Lista de verificación
 
@@ -274,7 +280,7 @@ Llamadas probadas con `adb shell am start -a android.intent.action.VIEW -d "fide
 
 ### 4.7 Dependencias (P3.3 paso 7)
 
-La aplicación declara **19** dependencias (líneas `implementation`/`ksp` en `app/build.gradle.kts`, versiones en `gradle/libs.versions.toml`) y en `releaseRuntimeClasspath` se resuelven **unas 312** distintas: **~293 no las elegimos**, dieciséis veces lo que decidimos. Todas las versiones son fijas (no hay `+`, `latest.release` ni rangos en el catálogo). El recuento es un orden de magnitud: cuenta líneas de restricción y puede repetir un artefacto resuelto a dos versiones.
+La aplicación declara **21** dependencias (líneas `implementation`/`ksp` en `app/build.gradle.kts`, versiones en `gradle/libs.versions.toml`) y en `releaseRuntimeClasspath` se resuelven **unas 312** distintas: **~293 no las elegimos**, dieciséis veces lo que decidimos. Todas las versiones son fijas (no hay `+`, `latest.release` ni rangos en el catálogo). El recuento es un orden de magnitud: cuenta líneas de restricción y puede repetir un artefacto resuelto a dos versiones.
 
 Las que nos han hecho mirar dos veces:
 
@@ -295,7 +301,7 @@ Ninguna dependencia de publicidad ni identidad del dispositivo. **Sí hay teleme
 |---|---|---|---|
 | R1 | ~~**Autorización del servidor**: `/api/elementos/{id}` devolvía movimientos de otros usuarios con cualquier token válido~~ | **Resuelto en `servidor_fidelia.py`**: `/api/elementos/{id}` sólo busca entre los movimientos del titular del token (un movimiento ajeno responde `404`) y `/api/admin/usuarios` exige rol administrador (`403`). `POST /api/elementos` está desactivado. Ver apartados 1.5 y 3.5 | — |
 | R2 | ~~**Token predecible**: `base64(usuario:marca_de_tiempo)` se fabricaba sin interceptar nada, y los mensajes de login delataban qué cuentas existían~~ | **Resuelto en `servidor_fidelia.py`**: token aleatorio de 256 bits (`secrets`) con caducidad de 8 h, válido sólo si lo emitió el servidor; login con la misma respuesta (`401`) exista o no el usuario y contraseña comparada en tiempo constante | — |
-| R3 | `Access-Control-Allow-Origin: *` y cabecera `Server` con la versión de Python | Del servidor común | Una página web que el usuario visite; reconocimiento |
+| R3 | ~~`Access-Control-Allow-Origin: *` y cabecera `Server` con la versión de Python~~ | **Resuelto en `servidor_fidelia.py`**: no se emite `Access-Control-Allow-Origin` (sin CORS abierto) y `version_string` oculta el software del `Server` | — |
 | R4 | **Historial de movimientos y fotos de tiques sin cifrar** en el dispositivo | No permiten gastar nada y cifrar la base de datos entera o los ficheros queda fuera del alcance. Excluidos de copias y transferencias, borrados al cerrar sesión | Quien extraiga los ficheros con privilegios |
 | R5 | **Clave de canjes sin autenticación**: con el terminal encendido y control del proceso, se pueden descifrar los códigos | Una huella por consulta haría la aplicación inusable. Protege el fichero en reposo, no el proceso | Usuario con privilegios totales, instrumentación |
 | R6 | **Política de red duplicada en dos ficheros** (`src/main` y `src/debug`) y artefacto de publicación inutilizable contra el backend sin instalar la autoridad del laboratorio en el sistema | Es el precio de que el release no lleve ninguna excepción de laboratorio. Si en una rotación se actualiza un fichero y no el otro, una variante falla con `Pin verification failed` | — (mantenimiento) |

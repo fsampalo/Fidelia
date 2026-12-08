@@ -6,6 +6,10 @@ Fernando Sampalo Gómez · Pablo Anguita Pérez · Eric García Pedrosa · Pablo
 
 ---
 
+> **Nota para el grupo auditor.** Este documento es el **alcance e inventario de datos sensibles del cierre del Bloque II**: identifica qué datos maneja Fidelia y dónde quedaban expuestos en la versión de partida. **Todo lo que aquí aparece como pendiente se resolvió en el Bloque III**: el cómo, con lo que protege y lo que queda fuera, está en el [documento de diseño de seguridad](documento_diseno_seguridad.md), y la aplicación al día en la [descripción de la aplicación](descripcion_aplicacion.md). Se incluye porque es el punto de partida que da sentido al trabajo del Bloque III.
+
+---
+
 ## 1. La aplicación
 
 Fidelia es una cartera de puntos de fidelización. El usuario entra con su cuenta, consulta su saldo de puntos y el historial de movimientos, escanea con la cámara los tiques de sus compras y canjea sus puntos por códigos de descuento.
@@ -14,7 +18,7 @@ La usaría cualquier cliente de un comercio con programa de puntos, desde su pro
 
 El dato más delicado son los **códigos canjeables**, porque equivalen a dinero: quien consiga uno puede gastarlo sin ser el titular. Detrás van el token de sesión, que permite actuar como el usuario, y el historial de compras, que dice dónde y cuándo compra.
 
-**Estado actual (versión base, etiqueta `v1.0-bloque2`):** acceso con usuario y contraseña, saldo de puntos, listado y detalle de movimientos, canje de puntos por códigos, copia local en Room, enlace profundo `fidelia://detalle/{id}` y escaneo de tiques con la cámara. Como el backend común no tiene saldo ni canje, se ha añadido `backend/servidor_fidelia.py`, que reutiliza el común sin modificarlo y le suma esas rutas; el servidor es quien comprueba el saldo y genera los códigos. Las fotos de los tiques todavía no suman puntos, porque no hay ruta para enviarlas. La aplicación es **insegura a propósito**: es el punto de partida del Bloque III.
+**Estado actual (versión base, etiqueta `v1.0-bloque2`):** acceso con usuario y contraseña, saldo de puntos, listado y detalle de movimientos, canje de puntos por códigos, copia local en Room, enlace profundo `fidelia://detalle/{id}` y escaneo de tiques con la cámara. Como el backend común no tiene saldo ni canje, se ha añadido `backend/servidor_fidelia.py`, que reutiliza el común sin modificarlo y le suma esas rutas; el servidor es quien comprueba el saldo y genera los códigos. En esta versión de partida la aplicación era **insegura a propósito** (sin cifrado, sin TLS, sin endurecer): es el punto de partida del Bloque III. En la versión actual, las fotos de los tiques **sí suman puntos** (ruta `POST /api/tiques`) y todas las exposiciones de la tabla siguiente están resueltas; ver el documento de diseño de seguridad.
 
 ## 2. Datos que maneja
 
@@ -31,6 +35,8 @@ El dato más delicado son los **códigos canjeables**, porque equivalen a dinero
 | Códigos canjeables | Tabla `canjes` de `appbase.db`, sin cifrar | Cualquiera con adb; copias de seguridad. Quien los lea puede gastarlos | Bloque III |
 | Códigos canjeables | Tráfico HTTP sin cifrar (`/api/canjes`) | Cualquiera en la misma red | Bloque III |
 | Datos personales (DNI, correo) | Tráfico HTTP de `/api/perfil` | Cualquiera en la misma red | Bloque III |
+
+> La columna «Bloque III» indicaba, al cerrar el Bloque II, que la protección quedaba pendiente. **En la entrega actual todos esos puntos están resueltos**: cifrado en reposo (P3.1), TLS con anclaje (P3.2) y endurecimiento (P3.3). El detalle, apartado por apartado, está en el documento de diseño de seguridad.
 
 ## 3. Superficie expuesta
 
