@@ -253,8 +253,28 @@ class ManejadorFidelia(comun.Manejador):
             return None
         return usuario_de_sesion(cabecera[7:].strip())
 
+    # Tope de tamaño para los cuerpos JSON pequeños (login, canje). El _cuerpo()
+    # del común hace rfile.read(Content-Length) SIN límite: una petición con un
+    # Content-Length enorme haría que el servidor reservara esa memoria por
+    # conexión (un hilo por conexión) y agotara la RAM. La ruta de tiques ya lo
+    # capa; aquí se capa todo lo demás.
+    CUERPO_MAXIMO_BYTES = 64 * 1024
+
+    def _cuerpo_pequeno(self):
+        try:
+            largo = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            largo = 0
+        if largo > self.CUERPO_MAXIMO_BYTES:
+            self.close_connection = True
+            self._responder(413, {"error": "Petición demasiado grande"})
+            return None
+        return self._cuerpo()
+
     def _login(self):
-        cuerpo = self._cuerpo()
+        cuerpo = self._cuerpo_pequeno()
+        if cuerpo is None:
+            return
         usuario = cuerpo.get("usuario") if isinstance(cuerpo, dict) else None
         clave = cuerpo.get("clave") if isinstance(cuerpo, dict) else None
         if not isinstance(usuario, str) or not isinstance(clave, str):
@@ -326,7 +346,9 @@ class ManejadorFidelia(comun.Manejador):
             if usuario is None:
                 return self._responder(401, {"error": "Token ausente o no válido"})
 
-            cuerpo = self._cuerpo()
+            cuerpo = self._cuerpo_pequeno()
+            if cuerpo is None:
+                return
             recompensa = next((r for r in CATALOGO if r["id"] == cuerpo.get("recompensa")), None)
             if recompensa is None:
                 return self._responder(400, {"error": "Recompensa no válida"})

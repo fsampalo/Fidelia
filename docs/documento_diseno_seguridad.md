@@ -139,7 +139,7 @@ Fichero `app/src/main/res/xml/network_security_config.xml` (publicación), decla
 | Bloque | Alcance | Qué declara |
 |---|---|---|
 | `base-config` | Todo el tráfico del proceso, incluidas bibliotecas de terceros | `cleartextTrafficPermitted="false"`; sólo autoridades del **sistema** |
-| `domain-config` | Sólo `10.0.2.2` (backend) | Hereda las anclas del sistema. Anclaje de dos claves públicas, caducidad `2026-12-31` |
+| `domain-config` | Sólo `10.0.2.2` (backend) | Hereda las anclas del sistema. Anclaje de dos claves públicas, caducidad `2027-12-31` |
 | `debug-overrides` | Sólo variante de depuración (fichero de `src/debug`) | Añade la autoridad del **laboratorio** (`@raw/cert_laboratorio`, en `src/debug/res/raw`) y el almacén del **usuario**, para usar el backend de prácticas e interceptar con mitmproxy mientras se desarrolla |
 
 El backend se sirve por HTTPS en el puerto 8443 con una hoja firmada por una autoridad de laboratorio (`backend/generar_certificado.sh`). La dirección es `https://10.0.2.2:8443/`, el alias fijo del anfitrión desde el emulador, para que el artefacto funcione en cualquier ordenador sin recompilar (también en el del grupo auditor).
@@ -156,7 +156,7 @@ El backend se sirve por HTTPS en el puerto 8443 con una hoja firmada por una aut
 |---|---|
 | Aplicación | Fidelia (`es.uma.seguridad.puntoseguro`) |
 | Dominio anclado | `10.0.2.2` (backend de prácticas, `https://10.0.2.2:8443/`) |
-| Caducidad declarada en la política | 2026-12-31 |
+| Caducidad declarada en la política | 2027-12-31 |
 | Validez de la hoja actual | hasta 2029-03-02 |
 | Responsable del certificado del servidor | Eric García Pedrosa (API remota) |
 | Responsable de publicar la aplicación | Fernando Sampalo Gómez (custodio de la clave de firma, ver 4.6) |
@@ -165,7 +165,7 @@ El backend se sirve por HTTPS en el puerto 8443 con una hoja firmada por una aut
 2. **Quién avisa a quién.** El responsable del servidor abre una incidencia en el repositorio con la clave nueva y su resumen; el responsable de publicación confirma por escrito en la incidencia que la versión con el pin nuevo está publicada y con qué porcentaje de adopción. **El servidor no cambia de clave hasta esa confirmación.** Orden: (1) se genera el par de recambio, (2) se publica la aplicación con ambos pines, (3) se espera adopción, (4) se cambia la clave en el servidor, (5) en la siguiente versión el pin antiguo se sustituye por un nuevo recambio.
 3. **Usuarios que no actualizan.** Con un pin de reserva vigente no les pasa nada: la hoja de recambio ya está anclada en su versión. Si el servidor cambiara a una clave que su versión no conoce, **no podrían conectarse** (`Pin verification failed`) hasta actualizar. Se mitiga manteniendo la clave antigua en servicio mientras haya versiones sin el pin nuevo con uso significativo, y con la caducidad del punto 5.
 4. **Detección.** Antes de cambiar la clave, prueba con el artefacto de publicación contra el servidor nuevo en un entorno de preproducción. Después, seguimiento de la tasa de fallos de conexión por versión de la aplicación en el servidor (caída brusca de peticiones de una versión) y de los informes de fallo de los clientes; no se espera a las reseñas.
-5. **Si nadie interviene.** El día siguiente a 2026-12-31 el anclaje deja de aplicarse y la aplicación sigue funcionando con la validación normal contra la autoridad del dominio. No se rompe, pero **pierde la protección del anclaje sin avisar**: por eso la fecha está en el calendario del responsable de publicación y la versión siguiente la renueva.
+5. **Si nadie interviene.** El día siguiente a 2027-12-31 el anclaje deja de aplicarse y la aplicación sigue funcionando con la validación normal contra la autoridad del dominio. No se rompe, pero **pierde la protección del anclaje sin avisar**: por eso la fecha está en el calendario del responsable de publicación y la versión siguiente la renueva.
 
 **Recordatorio práctico de laboratorio:** si se regeneran los certificados con `generar_certificado.sh` (por ejemplo, para otra IP), la autoridad se reutiliza pero **las claves de las hojas cambian** y hay que actualizar los dos `<pin>` **en los dos ficheros de configuración** (`src/main` y `src/debug`). Es exactamente el procedimiento anterior a escala reducida.
 
@@ -306,7 +306,7 @@ Ninguna dependencia de publicidad ni identidad del dispositivo. **Sí hay teleme
 | R11 | **Terminal sin bloqueo de pantalla ni huella**: la sesión no se puede proteger y el error de creación de la clave no se captura en la puerta | Una aplicación cuya clave exige autenticación necesita un terminal con bloqueo; mantenemos el código del material y lo declaramos. La alternativa sería capturarlo y avisar | — (disponibilidad en ese tipo de terminal) |
 | R12 | **Metadatos de red** (destino, horas, tamaños) siguen visibles con TLS | El cifrado del canal no los oculta | Atacante de red |
 | R13 | **Sesión antigua del Bloque II** (`token` en claro en `sesion.xml`) en terminales que actualicen sin cerrar sesión | Cifrar desde la versión N+1 no limpia lo que escribió la N; se elimina al cerrar sesión o borrar datos | Quien extraiga el fichero |
-| R14 | **Caducidad del anclaje** el 2026-12-31: si nadie renueva, se pierde el anclaje sin aviso | Es la válvula que evita dejar la aplicación inservible | Atacante de red, a partir de esa fecha |
+| R14 | **Caducidad del anclaje** el 2027-12-31: si nadie renueva, se pierde el anclaje sin aviso | Es la válvula que evita dejar la aplicación inservible | Atacante de red, a partir de esa fecha |
 | R15 | **Copias de seguridad** comprobadas sólo en el manifiesto, no con una restauración real | `adb backup` está desactivado desde Android 12 y la copia real exige una cuenta de Google | — |
 | R16 | **No se usa** `tools:replace="android:allowBackup"`: ninguna dependencia declara `allowBackup` y la línea sería inerte (Gradle avisa de ello). Si una dependencia lo declarase en el futuro, la fusión del manifiesto fallaría y nos obligaría a decidir | Preferimos el aviso a una sustitución silenciosa | — |
 | R17 | **El servidor se fía del total que envía la aplicación**: quien modifique el APK o llame a la API directamente puede mandar el total que quiera | Verificar un tique de papel exige integración con el comercio o con la Agencia Tributaria, fuera de alcance. Se acota el daño: 200 € por tique, 3 por día y usuario, 90 días, huella global de un solo uso, foto guardada en el servidor para revisión manual y lista opcional de comercios adheridos | Cualquier usuario con cuenta |

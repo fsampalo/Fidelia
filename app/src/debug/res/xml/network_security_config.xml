@@ -51,7 +51,7 @@
              Caducidad: pasada la fecha el anclaje deja de aplicarse y se vuelve
              a la validación normal contra la autoridad: no deja de funcionar,
              es una válvula de seguridad. -->
-        <pin-set expiration="2026-12-31">
+        <pin-set expiration="2027-12-31">
             <!-- Hoja en uso: backend/cert.pem -->
             <pin digest="SHA-256">PfnpMvdbqtD8difI6XH1ICJ6LwLf6SBuNe2GVFLrIlg=</pin>
             <!-- Hoja de recambio: backend/cert_reserva.pem, misma autoridad -->
