@@ -237,7 +237,7 @@ Declarados por nosotros: 3. En el artefacto: 7 (incluido el permiso personalizad
 ### 4.3 Reducción y ofuscación (R8)
 
 - Activada para **toda** la aplicación. La plantilla de Android Studio traía `optimization { enable = true; packageScope = androidx/kotlin }`: decía *enable* y dejaba nuestro código sin ofuscar. Se verifica el artefacto, no la configuración.
-- Tamaño medido: variante de depuración 14,1 MB; publicación reducida **2,25 MB**.
+- Tamaño medido del APK de publicación (universal, firmado): **66,3 MB**. R8 reduce y ofusca el código y los recursos propios, pero el peso lo dominan los modelos de ML Kit incluidos en la app (reconocimiento de texto y de códigos, para funcionar sin conexión) y las librerías nativas de las cuatro arquitecturas del APK universal, que R8 no recorta. Un App Bundle (.aab) con reparto por arquitectura y densidad entregaría a cada dispositivo una fracción de ese tamaño, pero la entrega pide un APK.
 - Reglas propias (`reglas.keep`): (1) atributos de firma genérica para Retrofit, (2) clases del paquete `modelo` con sus nombres, porque kotlinx.serialization serializa por nombre, (3) subclases de `RoomDatabase` (usamos Room: `BaseDatos`), (4) una regla que **no** se pone, para `Resiliencia`. R8 aplicó en total unas 120 directivas `-keep/-if`, casi todas de las propias bibliotecas (`configuration.txt`).
 - **Lo que la ofuscación no hace** (comprobado en `mapping.txt`, `seeds.txt` y en las cadenas de `classes.dex`):
   - `MainActivity`, `BaseDatos` y `BaseDatos_Impl` conservan su nombre: el sistema y Room los instancian por nombre. La superficie del manifiesto no se oculta.

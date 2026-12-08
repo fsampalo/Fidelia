@@ -2,7 +2,7 @@
 
 **Artefacto:** `app-release.apk` · paquete `es.uma.seguridad.puntoseguro` · versión 1.0
 
-**SHA-256 del fichero:** `f5fe0af1137991854e7f29cc0227a18886cbed0feb21f05943c18d0468036278`
+**SHA-256 del fichero:** `abe00aa4c936e1042a42781d9244dd40b5351a931226cd5d88455087a3a33288`
 
 **Firmado por:** `CN=Fidelia Grupo C, OU=Seguridad en Entornos Moviles, O=Universidad de Malaga, C=ES`
 
@@ -110,6 +110,11 @@ Son credenciales de laboratorio, sin valor fuera del aula. El backend guarda tod
 
 El artefacto de publicación **no confía en el almacén de certificados del usuario** y ancla la clave del backend: un proxy como mitmproxy, con su autoridad instalada como certificado de usuario, verá el intento de conexión pero no el contenido. Aunque instalaseis la autoridad de mitmproxy también como autoridad del sistema, con el mismo método del apartado 2, la conexión fallaría con `Pin verification failed`. Es intencionado y está en el apartado 3 del documento de diseño.
 
-## 8. Lo que va en el paquete
+## 8. Lo que va en la entrega
 
-`app-release.apk`, este documento, `documento_diseno_seguridad.md` y la carpeta `backend/` (`servidor.py`, `servidor_fidelia.py`, `generar_certificado.sh`, `ca.pem`, `cert.pem`, `clave.pem`, `cert_reserva.pem`, `clave_reserva.pem`). **No** incluye la clave privada de la autoridad del laboratorio (`ca-clave.pem`) ni el código fuente de la aplicación, que se libera después del informe.
+- **Proyecto completo con todo el código fuente**, como enlace al repositorio de GitHub.
+- **`app-release.apk`** (firmado y reducido) y su **resumen SHA-256** (apartado 1 de este documento).
+- **Memoria** del Bloque III: los tres documentos de grupo (`P3.1_datos_en_reposo.md`, `P3.2_datos_en_transito.md`, `P3.3_superficie_endurecimiento.md`), el documento de diseño en cinco apartados (`documento_diseno_seguridad.md`), la descripción de la aplicación (`descripcion_aplicacion.md`) y esta nota de puesta en marcha.
+- La carpeta **`backend/`** tal como la usamos, que se entrega **siempre**: `servidor.py`, `servidor_fidelia.py`, `generar_certificado.sh`, `ca.pem`, `cert.pem`, `clave.pem`, `cert_reserva.pem`, `clave_reserva.pem`.
+
+**No** se incluye la clave privada de la autoridad del laboratorio (`ca-clave.pem`), que no sale del grupo. Como `clave.pem` y `clave_reserva.pem` están en `.gitignore`, **no van en el repositorio**: se adjuntan aparte junto al APK y su hash, porque el auditor las necesita para arrancar el backend con TLS (si regenera los certificados, el anclaje de la app los rechazará; ver apartado 3 del documento de diseño).
