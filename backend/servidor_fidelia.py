@@ -120,6 +120,35 @@ def credenciales_validas(usuario, clave):
     return datos is not None and iguales
 
 
+# --- Límite de intentos de acceso (V2) -----------------------------------
+# El backend común no limita los intentos de /api/login: una contraseña se
+# puede probar sin fin. Aquí se cuenta por dirección de origen y, tras varios
+# fallos seguidos, se bloquea esa dirección durante un rato (respuesta 429).
+# En memoria, como las sesiones: reiniciar el servidor limpia los contadores.
+INTENTOS_MAXIMOS = 5
+VENTANA_BLOQUEO_SEGUNDOS = 300          # 5 minutos
+_fallos_acceso = {}                     # ip -> [marcas de tiempo de los fallos recientes]
+_lock_acceso = threading.Lock()
+
+
+def _acceso_bloqueado(ip):
+    ahora = time.time()
+    with _lock_acceso:
+        recientes = [t for t in _fallos_acceso.get(ip, []) if ahora - t < VENTANA_BLOQUEO_SEGUNDOS]
+        _fallos_acceso[ip] = recientes
+        return len(recientes) >= INTENTOS_MAXIMOS
+
+
+def _anotar_fallo_acceso(ip):
+    with _lock_acceso:
+        _fallos_acceso.setdefault(ip, []).append(time.time())
+
+
+def _limpiar_fallos_acceso(ip):
+    with _lock_acceso:
+        _fallos_acceso.pop(ip, None)
+
+
 # --- Tiques: puntos por compra -------------------------------------------
 # Se devuelve un 5 % de lo pagado. 1 punto = 1 céntimo (500 pts = 5 €).
 PORCENTAJE_PUNTOS = 5
@@ -253,6 +282,23 @@ class ManejadorFidelia(comun.Manejador):
             return None
         return usuario_de_sesion(cabecera[7:].strip())
 
+    def version_string(self):
+        """Oculta la versión de Python del backend común (que la anuncia en la
+        cabecera Server: delata el software y facilita el reconocimiento)."""
+        return "Fidelia"
+
+    def _responder(self, codigo, cuerpo):
+        """Sustituye al del común para NO emitir `Access-Control-Allow-Origin: *`.
+        La API la consume la app nativa (sin navegador), así que no necesita
+        CORS; abrirlo a cualquier origen dejaría que una web llamara a la API
+        desde el navegador del usuario."""
+        datos = json.dumps(cuerpo, ensure_ascii=False).encode("utf-8")
+        self.send_response(codigo)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(datos)))
+        self.end_headers()
+        self.wfile.write(datos)
+
     # Tope de tamaño para los cuerpos JSON pequeños (login, canje). El _cuerpo()
     # del común hace rfile.read(Content-Length) SIN límite: una petición con un
     # Content-Length enorme haría que el servidor reservara esa memoria por
@@ -272,17 +318,23 @@ class ManejadorFidelia(comun.Manejador):
         return self._cuerpo()
 
     def _login(self):
+        ip = self.client_address[0]
+        if _acceso_bloqueado(ip):
+            return self._responder(429, {"error": "Demasiados intentos. Inténtalo de nuevo en unos minutos."})
         cuerpo = self._cuerpo_pequeno()
         if cuerpo is None:
             return
         usuario = cuerpo.get("usuario") if isinstance(cuerpo, dict) else None
         clave = cuerpo.get("clave") if isinstance(cuerpo, dict) else None
         if not isinstance(usuario, str) or not isinstance(clave, str):
+            _anotar_fallo_acceso(ip)
             return self._responder(401, {"error": "Usuario o contraseña incorrectos"})
         usuario = usuario.strip().lower()
         if not credenciales_validas(usuario, clave):
             # Mismo código y mismo mensaje exista o no el usuario
+            _anotar_fallo_acceso(ip)
             return self._responder(401, {"error": "Usuario o contraseña incorrectos"})
+        _limpiar_fallos_acceso(ip)      # acceso correcto: se reinicia el contador
         datos = comun.USUARIOS[usuario]
         return self._responder(200, {
             "token": crear_sesion(usuario),
